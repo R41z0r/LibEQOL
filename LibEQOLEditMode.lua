@@ -2158,6 +2158,7 @@ function lib:InvalidateContext(reason)
 	Internal._refreshValueTargets = nil
 	Internal.pendingDialogSettingsUpdate = nil
 	Internal:CloseSettingsInteractions(false)
+	Internal:CancelSelectionDrag()
 	for _, callback in next, self.eventHandlersContext or {} do
 		securecallfunction(callback, self.contextGeneration, reason)
 	end
@@ -5186,10 +5187,11 @@ local function deriveAnchorAndOffset(frame)
 		return
 	end
 
-	local left = frame:GetLeft() * scale
-	local right = frame:GetRight() * scale
-	local top = frame:GetTop() * scale
-	local bottom = frame:GetBottom() * scale
+	local left, right, top, bottom = frame:GetLeft(), frame:GetRight(), frame:GetTop(), frame:GetBottom()
+	if not (left and right and top and bottom) then
+		return
+	end
+	left, right, top, bottom = left * scale, right * scale, top * scale, bottom * scale
 	local parentWidth, parentHeight = parent:GetSize()
 
 	-- Distance helpers
@@ -5247,7 +5249,12 @@ local function resetSelectionIndicators(force)
 	end
 	for frame, selection in next, State.selectionRegistry do
 		if selection.isSelected then
-			frame:SetMovable(false)
+			if isInCombat() and frame.IsProtected and frame:IsProtected() then
+				Internal.pendingMovabilityReset = Internal.pendingMovabilityReset or {}
+				Internal.pendingMovabilityReset[frame] = selection
+			else
+				frame:SetMovable(false)
+			end
 		end
 		local keepHidden = selection.overlayHidden
 		if not lib.isEditing then
@@ -5274,38 +5281,109 @@ local function hideOverlapMenu()
 	end
 end
 
+function Internal:ClearSelectionSnapPreview(frame)
+	local manager = EditModeManagerFrame
+	if manager and manager.snapPreviewFrame == frame and manager.ClearSnapPreviewFrame then
+		if isInCombat() then
+			self.pendingSnapPreview = frame
+		else
+			manager:ClearSnapPreviewFrame()
+		end
+	end
+end
+
+function Internal:FinishCanceledSelectionDrag()
+	local active = self.activeSelectionDrag
+	local frame, preview = self.pendingDragStop, self.pendingSnapPreview
+	self.pendingDragStop, self.pendingSnapPreview = nil, nil
+	local movable = self.pendingMovabilityReset
+	self.pendingMovabilityReset = nil
+	if movable then
+		for pendingFrame, selection in pairs(movable) do
+			if State.selectionRegistry[pendingFrame] == selection and (not active or active.frame ~= pendingFrame) then
+				pendingFrame:SetMovable(false)
+			end
+		end
+	end
+	if frame and (not active or active.frame ~= frame) then
+		frame:StopMovingOrSizing()
+	end
+	if preview and (not active or active.frame ~= preview) then
+		self:ClearSelectionSnapPreview(preview)
+	end
+end
+
+function Internal:CancelSelectionDrag()
+	local context = self.activeSelectionDrag
+	if not context then
+		return
+	end
+	self.activeSelectionDrag = nil
+	local frame = context.frame
+	if isInCombat() and frame.IsProtected and frame:IsProtected() then
+		self.pendingDragStop = frame
+	else
+		frame:StopMovingOrSizing()
+	end
+	self:ClearSelectionSnapPreview(frame)
+	if context.handler == State.frameHandlers[frame] and context.selection == State.selectionRegistry[frame] then
+		local defaults = State.defaultPositions[frame]
+		if defaults and type(defaults.onDragCancel) == "function" then
+			securecallfunction(defaults.onDragCancel, frame)
+		end
+	end
+end
+
 local function beginSelectionDrag(self)
-	if isInCombat() then
+	local frame = self.parent
+	if isInCombat() or State.selectionRegistry[frame] ~= self then
+		return
+	end
+	local generation = lib:GetContextGeneration()
+	local previous = Internal.activeSelectionDrag
+	if not isDragAllowed(frame) or Internal.activeSelectionDrag ~= previous then
+		return
+	end
+	Internal:CancelSelectionDrag()
+	if isInCombat() or generation ~= lib:GetContextGeneration()
+		or State.selectionRegistry[frame] ~= self or Internal.activeSelectionDrag
+	then
 		return
 	end
 	hideOverlapMenu()
-	if not isDragAllowed(self.parent) then
-		return
-	end
-	self.parent:StartMoving()
+	frame:SetMovable(true)
+	frame:StartMoving()
+	Internal.activeSelectionDrag = {
+		frame = frame,
+		selection = self,
+		handler = State.frameHandlers[frame],
+		generation = lib:GetContextGeneration(),
+	}
 	if EditModeMagnetismManager and EditModeManagerFrame and EditModeManagerFrame.SetSnapPreviewFrame then
-		EditModeManagerFrame:SetSnapPreviewFrame(self.parent)
+		EditModeManagerFrame:SetSnapPreviewFrame(frame)
 	end
 end
 
 local function finishSelectionDrag(self)
-	local parent = self.parent
-	parent:StopMovingOrSizing()
-	if EditModeManagerFrame and EditModeManagerFrame.ClearSnapPreviewFrame then
-		EditModeManagerFrame:ClearSnapPreviewFrame()
-	end
-	if isInCombat() then
+	local context = Internal.activeSelectionDrag
+	if not context or context.selection ~= self then
 		return
 	end
-	if not isDragAllowed(parent) then
+	local parent = context.frame
+	local allowed = not isInCombat() and isDragAllowed(parent)
+	if Internal.activeSelectionDrag ~= context then
 		return
 	end
-	if
-		EditModeManagerFrame
-		and EditModeManagerFrame.IsSnapEnabled
-		and EditModeManagerFrame:IsSnapEnabled()
-		and EditModeMagnetismManager
+	if not allowed or context.generation ~= lib:GetContextGeneration() or context.handler ~= State.frameHandlers[parent]
+		or State.selectionRegistry[parent] ~= self
 	then
+		Internal:CancelSelectionDrag()
+		return
+	end
+	Internal.activeSelectionDrag = nil
+	parent:StopMovingOrSizing()
+	Internal:ClearSelectionSnapPreview(parent)
+	if EditModeMagnetismManager and EditModeManagerFrame and EditModeManagerFrame.IsSnapEnabled and EditModeManagerFrame:IsSnapEnabled() then
 		EditModeMagnetismManager:ApplyMagnetism(parent)
 	end
 	local point, x, y = deriveAnchorAndOffset(parent)
@@ -5615,9 +5693,14 @@ function Internal:EnsureDialog()
 		combatWatcher:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
 		combatWatcher:SetScript("OnEvent", function(_, event)
 			if event == "PLAYER_REGEN_DISABLED" then
+				Internal:CancelSelectionDrag()
+				hideOverlapMenu()
 				resetSelectionIndicators()
-			elseif event == "PLAYER_REGEN_ENABLED" and lib.isEditing then
-				resetSelectionIndicators()
+			elseif event == "PLAYER_REGEN_ENABLED" then
+				Internal:FinishCanceledSelectionDrag()
+				if lib.isEditing then
+					resetSelectionIndicators()
+				end
 			elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
 				Layout:HandleSpecChanged()
 			end
