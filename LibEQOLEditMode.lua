@@ -1793,8 +1793,21 @@ function Internal:UpdateManagerToggleLayout()
 	end
 end
 
+local function retireManagerToggleRow(row)
+	row:Hide()
+	row.ignoreInLayout = true
+	row.layoutIndex = nil
+	row.data = nil
+end
+
 function Internal:RefreshManagerTogglePanel()
-	local panel = ensureManagerTogglePanel()
+	self.managerToggleRefreshPending = nil
+	local panel
+	if #State.managerToggleOrder == 0 then
+		panel = self.managerTogglePanel
+	elseif EditModeManagerFrame and EditModeManagerFrame:IsShown() then
+		panel = ensureManagerTogglePanel()
+	end
 	if not panel then
 		return
 	end
@@ -1900,10 +1913,7 @@ function Internal:RefreshManagerTogglePanel()
 
 	for id, row in pairs(buttons) do
 		if not usedButtons[id] then
-			row:Hide()
-			row.ignoreInLayout = true
-			row.layoutIndex = nil
-			row.data = nil
+			retireManagerToggleRow(row)
 		end
 	end
 
@@ -1915,11 +1925,43 @@ function Internal:RefreshManagerTogglePanel()
 		end
 	end
 
-	if list.Layout then
-		list:Layout()
+	if blockIndex > 0 then
+		if list.Layout then
+			list:Layout()
+		end
+		panel:ApplyScrollLimit()
 	end
-	panel:ApplyScrollLimit()
 	panel:SetShown(blockIndex > 0)
+end
+
+function Internal:RequestManagerToggleRefresh()
+	if not EditModeManagerFrame then
+		return
+	end
+	if not self.managerToggleShowHooked then
+		self.managerToggleShowHooked = true
+		EditModeManagerFrame:HookScript("OnShow", function()
+			if not self._dialogInfrastructureReady then
+				self:RequestManagerToggleRefresh()
+			end
+		end)
+	end
+	if not EditModeManagerFrame:IsShown() then
+		return
+	end
+	if not (C_Timer and C_Timer.After) then
+		self:RefreshManagerTogglePanel()
+		return
+	end
+	if not self.managerToggleRefreshPending then
+		local function refresh()
+			if self.managerToggleRefreshPending == refresh then
+				self:RefreshManagerTogglePanel()
+			end
+		end
+		self.managerToggleRefreshPending = refresh
+		C_Timer.After(0, refresh)
+	end
 end
 
 local function snapshotLayoutNames(layoutInfo)
@@ -5173,7 +5215,7 @@ function lib:AddManagerToggle(data)
 		end
 	end
 
-	Internal:RefreshManagerTogglePanel()
+	Internal:RequestManagerToggleRefresh()
 end
 
 function lib:AddManagerCheckbox(data)
@@ -5186,7 +5228,7 @@ function lib:AddManagerCategory(data)
 	assert(type(label) == "string" and label ~= "", "category requires label")
 	local id = data.id or label
 	ensureManagerCategory(id, label, data.sort)
-	Internal:RefreshManagerTogglePanel()
+	Internal:RequestManagerToggleRefresh()
 end
 
 function lib:RemoveManagerToggle(id)
@@ -5195,13 +5237,21 @@ function lib:RemoveManagerToggle(id)
 	end
 	State.managerToggleSpecs[id] = nil
 	State.managerToggleState[id] = nil
+	local row = Internal.managerToggleButtons and Internal.managerToggleButtons[id]
+	if row then
+		retireManagerToggleRow(row)
+	end
 	for index, entry in ipairs(State.managerToggleOrder) do
 		if entry == id then
 			table.remove(State.managerToggleOrder, index)
 			break
 		end
 	end
-	Internal:RefreshManagerTogglePanel()
+	if #State.managerToggleOrder == 0 and Internal.managerTogglePanel then
+		Internal:RefreshManagerTogglePanel()
+	else
+		Internal:RequestManagerToggleRefresh()
+	end
 end
 
 function lib:RefreshManagerToggles()
