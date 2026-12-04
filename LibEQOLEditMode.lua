@@ -1261,6 +1261,12 @@ local function anchorManagerControl(control, kind)
 		else
 			control:SetPoint("TOPLEFT", EditModeManagerFrame, "TOPLEFT", 6, -6)
 		end
+	elseif kind == "menu" then
+		if previous then
+			control:SetPoint("TOP", previous, "BOTTOM", 0, -4)
+		else
+			control:SetPoint("TOPRIGHT", EditModeManagerFrame, "TOPLEFT", -4, -38)
+		end
 	else
 		control:SetPoint("BOTTOMLEFT", previous or EditModeManagerFrame, "TOPLEFT", 0, 6)
 		control:SetPoint("BOTTOMRIGHT", previous or EditModeManagerFrame, "TOPRIGHT", 0, 6)
@@ -1584,7 +1590,9 @@ local function applyManagerToggleValue(data, value)
 			end
 		end
 	end
-	State.managerToggleState[data.id] = not not value
+	if State.managerToggleSpecs[data.id] == data then
+		State.managerToggleState[data.id] = not not value
+	end
 	return true
 end
 
@@ -1646,6 +1654,74 @@ local function createManagerToggleButton(parent)
 	return button
 end
 
+function Internal:UpdateManagerMenuButton()
+	local button = self.managerMenuButton
+	if not button then
+		return
+	end
+	local config = self.managerTogglePanelConfig
+	button:SetShown(config ~= nil and #State.managerToggleOrder > 0)
+	if not config then
+		return
+	end
+	if config.menuIconTexture then
+		button.Icon:SetTexture(config.menuIconTexture)
+		button.Icon:SetTexCoord(0, 1, 0, 1)
+		button.Icon:SetSize(32, 32)
+	else
+		button.Icon:SetAtlas("Gamepad_Ltr_Menu_32", true)
+	end
+	button.Icon:SetVertexColor(1, self.managerTogglePanelOpen and 0.82 or 1, self.managerTogglePanelOpen and 0 or 1)
+end
+
+function Internal:EnsureManagerMenuButton()
+	if self.managerMenuButton or not EditModeManagerFrame or not self.managerTogglePanelConfig then
+		return
+	end
+	local button = CreateFrame("Button", nil, EditModeManagerFrame)
+	self.managerMenuButton = button
+	button.ignoreInLayout = true
+	button:SetSize(32, 32)
+	anchorManagerControl(button, "menu")
+	button.Icon = button:CreateTexture(nil, "ARTWORK")
+	button.Icon:SetPoint("CENTER")
+	button:SetHighlightTexture([[Interface\Buttons\ButtonHilight-Square]])
+	button:SetScript("OnClick", function()
+		self.managerTogglePanelOpen = not self.managerTogglePanelOpen
+		self.managerTogglePanelConfigurationDirty = true
+		self:RefreshManagerTogglePanel()
+	end)
+	button:SetScript("OnEnter", function(widget)
+		local config = self.managerTogglePanelConfig
+		if config and GameTooltip then
+			GameTooltip:SetOwner(widget, "ANCHOR_RIGHT")
+			GameTooltip:SetText(config.menuTitle or config.title or "Frame visibility")
+			if config.menuDescription then
+				GameTooltip:AddLine(config.menuDescription, 1, 1, 1, true)
+			end
+			GameTooltip:Show()
+		end
+	end)
+	button:SetScript("OnLeave", GameTooltip_Hide)
+	self:UpdateManagerMenuButton()
+end
+
+function Internal:ApplyAllManagerToggles(value)
+	-- Snapshot IDs, since a toggle callback can register or remove entries.
+	local ids = {}
+	for index, id in ipairs(State.managerToggleOrder) do
+		ids[index] = id
+	end
+	for _, id in ipairs(ids) do
+		local row = self.managerToggleButtons and self.managerToggleButtons[id]
+		local data = State.managerToggleSpecs[id]
+		if data and row and row.data == data and row:ShouldEnable() and State.managerToggleSpecs[id] == data then
+			applyManagerToggleValue(data, value)
+		end
+	end
+	self:RefreshManagerTogglePanel()
+end
+
 local function getManagerToggleExpanderLabel(expanded)
 	if expanded then
 		return HUD_EDIT_MODE_COLLAPSE_OPTIONS or "Collapse options"
@@ -1671,6 +1747,7 @@ local function ensureManagerTogglePanel()
 	panel:SetFrameLevel(EditModeManagerFrame:GetFrameLevel())
 	panel:Hide()
 
+	local defaultPoints = { { panel:GetPoint(1) }, { panel:GetPoint(2) } }
 	local border = CreateFrame("Frame", nil, panel, "DialogBorderTranslucentTemplate")
 	border.ignoreInLayout = true
 
@@ -1752,7 +1829,7 @@ local function ensureManagerTogglePanel()
 			scroll.fixedHeight = targetHeight
 		end
 
-		local panelHeight = self.expanderHeight + (self.padding * 2)
+		local panelHeight = self.expanderHeight + (self.padding * 2) + (self.headerHeight or 0)
 		if isExpanded then
 			panelHeight = panelHeight + targetHeight + self.expanderSpacing
 		end
@@ -1781,6 +1858,127 @@ local function ensureManagerTogglePanel()
 		else
 			local maxScroll = scroll:GetVerticalScrollRange()
 			scroll:SetVerticalScroll(math.min(scroll:GetVerticalScroll(), maxScroll))
+		end
+	end
+
+	function panel:ApplyConfiguration()
+		local config = Internal.managerTogglePanelConfig
+		if not self.CustomHeader and not config then
+			return
+		end
+		if not self.CustomHeader then
+			local header = CreateFrame("Frame", nil, self)
+			self.CustomHeader = header
+			header:SetPoint("TOPLEFT", self, "TOPLEFT", self.padding, -self.padding)
+			header:SetPoint("TOPRIGHT", self, "TOPRIGHT", -self.padding, -self.padding)
+			header:SetHeight(26)
+			header.Title = header:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
+			header.Title:SetPoint("LEFT", 4, 0)
+			header:EnableMouse(true)
+			header:RegisterForDrag("LeftButton")
+			header:SetScript("OnDragStart", function()
+				local current = Internal.managerTogglePanelConfig
+				if not isInCombat() and current and current.setPosition then
+					self.managerConfigDragging = {
+						config = current,
+						width = self:GetWidth(),
+						points = { { self:GetPoint(1) }, { self:GetPoint(2) } },
+					}
+					self:SetWidth(self.managerConfigDragging.width)
+					self:StartMoving()
+				end
+			end)
+			self.CancelConfigurationDrag = function(movedPanel)
+				local drag = movedPanel.managerConfigDragging
+				if not drag then
+					return
+				end
+				movedPanel.managerConfigDragging = nil
+				movedPanel:StopMovingOrSizing()
+				movedPanel:ClearAllPoints()
+				movedPanel:SetWidth(drag.points[2][1] and 0 or drag.width)
+				for _, point in ipairs(drag.points) do
+					if point[1] then
+						movedPanel:SetPoint(point[1], point[2], point[3], point[4], point[5])
+					end
+				end
+			end
+			self:HookScript("OnHide", self.CancelConfigurationDrag)
+			header:SetScript("OnDragStop", function()
+				local drag = self.managerConfigDragging
+				if not drag then
+					return
+				end
+				local current = Internal.managerTogglePanelConfig
+				local x, y = self:GetCenter()
+				local managerX, managerY = EditModeManagerFrame:GetCenter()
+				if current ~= drag.config or isInCombat() or not (x and y and managerX and managerY) then
+					self:CancelConfigurationDrag()
+					return
+				end
+				self.managerConfigDragging = nil
+				self:StopMovingOrSizing()
+				self:ClearAllPoints()
+				self:SetWidth(drag.width)
+				self:SetPoint("CENTER", EditModeManagerFrame, "CENTER", x - managerX, y - managerY)
+				self.positionConfigured = true
+				securecallfunction(current.setPosition, "CENTER", "CENTER", x - managerX, y - managerY)
+			end)
+			self:SetMovable(true)
+			self:SetClampedToScreen(true)
+
+			local actions = CreateFrame("Frame", nil, header)
+			header.Actions = actions
+			actions:SetHeight(22)
+			actions:SetPoint("TOPLEFT", header, "BOTTOMLEFT", 0, -2)
+			actions:SetPoint("TOPRIGHT", header, "BOTTOMRIGHT", 0, -2)
+			actions.ShowAll = CreateFrame("Button", nil, actions, "UIPanelButtonTemplate")
+			actions.ShowAll:SetPoint("TOPLEFT")
+			actions.ShowAll:SetPoint("BOTTOMRIGHT", actions, "BOTTOM", -3, 0)
+			actions.ShowAll:SetScript("OnClick", function() Internal:ApplyAllManagerToggles(true) end)
+			actions.HideAll = CreateFrame("Button", nil, actions, "UIPanelButtonTemplate")
+			actions.HideAll:SetPoint("TOPLEFT", actions, "TOP", 3, 0)
+			actions.HideAll:SetPoint("BOTTOMRIGHT")
+			actions.HideAll:SetScript("OnClick", function() Internal:ApplyAllManagerToggles(false) end)
+		end
+		local header = self.CustomHeader
+		header:SetShown(config ~= nil)
+		self.headerHeight = config and 54 or 0
+		scroll:ClearAllPoints()
+		scroll:SetPoint("TOPLEFT", self, "TOPLEFT", self.padding, -self.padding - self.headerHeight)
+		scroll:SetPoint("TOPRIGHT", self, "TOPRIGHT", -(self.padding + 6), -self.padding - self.headerHeight)
+		local position
+		if config then
+			header.Title:SetText(config.title or "Edit Mode frames")
+			header.Actions.ShowAll:SetText(config.showAll or "Show all")
+			header.Actions.HideAll:SetText(config.hideAll or "Hide all")
+			if config.getPosition then
+				local ok, result = pcall(config.getPosition)
+				if ok and type(result) == "table" and result.point then
+					position = result
+				end
+			end
+		end
+		if self.managerConfigDragging then
+			return
+		end
+		local changedOwner = self.positionConfigOwner ~= config
+		self.positionConfigOwner = config
+		if position then
+			local width = self:GetWidth()
+			self:ClearAllPoints()
+			self:SetWidth(width > 1 and width or EditModeManagerFrame:GetWidth())
+			self:SetPoint(position.point, EditModeManagerFrame, position.relativePoint or position.point, position.x or 0, position.y or 0)
+			self.positionConfigured = true
+		elseif self.positionConfigured and (changedOwner or (config and config.getPosition)) then
+			self:ClearAllPoints()
+			self:SetWidth(0)
+			for _, point in ipairs(defaultPoints) do
+				if point[1] then
+					self:SetPoint(point[1], point[2], point[3], point[4], point[5])
+				end
+			end
+			self.positionConfigured = nil
 		end
 	end
 
@@ -1893,9 +2091,28 @@ end
 
 function Internal:RefreshManagerTogglePanel()
 	self.managerToggleRefreshPending = nil
+	self:EnsureManagerMenuButton()
+	self:UpdateManagerMenuButton()
+	if self.managerTogglePanelConfig and self.managerTogglePanelOpen and self.managerTogglePanel
+		and not self.managerTogglePanel.ApplyConfiguration
+	then
+		self.managerTogglePanel:Hide()
+		for _, row in pairs(self.managerToggleButtons or {}) do
+			retireManagerToggleRow(row)
+		end
+		self.managerTogglePanel = nil
+		self.managerToggleButtons = nil
+		self.managerToggleCategoryBlocks = nil
+		self.managerTogglePanelConfigurationDirty = true
+	end
 	local panel
 	if #State.managerToggleOrder == 0 then
 		panel = self.managerTogglePanel
+	elseif self.managerTogglePanelConfig and not self.managerTogglePanelOpen then
+		if self.managerTogglePanel then
+			self.managerTogglePanel:Hide()
+		end
+		return
 	elseif EditModeManagerFrame and EditModeManagerFrame:IsShown() then
 		panel = ensureManagerTogglePanel()
 	end
@@ -2017,6 +2234,12 @@ function Internal:RefreshManagerTogglePanel()
 	end
 
 	if blockIndex > 0 then
+		if self.managerTogglePanelConfigurationDirty then
+			if panel.ApplyConfiguration and not panel.managerConfigDragging then
+				self.managerTogglePanelConfigurationDirty = nil
+				panel:ApplyConfiguration()
+			end
+		end
 		if list.Layout then
 			list:Layout()
 		end
@@ -6199,6 +6422,20 @@ end
 
 function lib:AddManagerCheckbox(data)
 	return lib:AddManagerToggle(data)
+end
+
+function lib:ConfigureManagerTogglePanel(options)
+	assert(options == nil or type(options) == "table", "options must be a table")
+	local panel = Internal.managerTogglePanel
+	if panel and panel.CancelConfigurationDrag and options ~= Internal.managerTogglePanelConfig then
+		panel:CancelConfigurationDrag()
+	end
+	Internal.managerTogglePanelConfig = options
+	Internal.managerTogglePanelConfigurationDirty = true
+	Internal:RequestManagerToggleRefresh()
+	if not options then
+		Internal:UpdateManagerMenuButton()
+	end
 end
 
 function lib:ConfigureAnchorMode(config)
