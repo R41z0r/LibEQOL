@@ -475,8 +475,8 @@ lib.layoutNames = layoutNames
 local function syncLayoutNameCache(snapshot)
 	snapshot = snapshot or {}
 	for key in pairs(layoutNames) do
-		if type(key) == "number" and key > 2 then
-			local idx = key - 2
+		if type(key) == "number" and key > 3 then
+			local idx = key - 3
 			local name = snapshot[idx]
 			if name and name ~= "" then
 				rawset(layoutNames, key, name)
