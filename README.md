@@ -138,7 +138,7 @@ Example: `examples/EditModeExamples.lua` (https://raw.githubusercontent.com/R41z
 
 ## Setting rows (schema + examples)
 
-Each row needs `name`, `kind`, `get(layoutName)`, `set(layoutName, value)`, and `default`. Optional `isEnabled(layoutName)` or `disabled(layoutName)` toggle availability.
+Value controls use `name`, `kind`, `get(layoutName)`, `set(layoutName, value)`, and `default`. Optional `isEnabled(layoutName)` or `disabled(layoutName)` toggle availability.
 
 Kinds (from `EditMode.SettingType`):
 
@@ -150,6 +150,7 @@ Kinds (from `EditMode.SettingType`):
 - `Color` – values resolve to `{ r, g, b, a? }`; set `hasOpacity` to allow alpha.
 - `CheckboxColor` – boolean + color. Use `colorGet(layout)` and `colorSet(layout, color)` (or `setColor`) plus `colorDefault`.
 - `DropdownColor` – dropdown behavior plus a color swatch via `colorGet`/`colorSet`.
+- `Action` – an inline button with a `name` and an `onClick(layoutName, layoutIndex)` callback. It works in Edit Mode and standalone settings views.
 - `tooltip = "..."` can be added to any row to show a GameTooltip on hover.
 
 ## Distribution tips

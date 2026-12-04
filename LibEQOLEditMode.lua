@@ -521,6 +521,7 @@ lib.SettingType.Divider = "Divider"
 lib.SettingType.Collapsible = "Collapsible"
 lib.SettingType.Input = "Input"
 lib.SettingType.SoundDropdown = "SoundDropdown"
+lib.SettingType.Action = "Action"
 
 -- Debug toggle lives on internal; defaults to false
 Internal.debugEnabled = Internal.debugEnabled or false
@@ -4344,6 +4345,57 @@ local builders = {
 	[lib.SettingType.DropdownColor] = buildDropdownColor,
 	[lib.SettingType.Divider] = buildDivider,
 	[lib.SettingType.Collapsible] = buildCollapsible,
+	[lib.SettingType.Action] = function()
+		return function()
+			local button = CreateFrame("Button", nil, UIParent, "UIPanelButtonTemplate")
+			button.fixedHeight = 24
+			button:SetHeight(button.fixedHeight)
+
+			function button:Setup(data, selection)
+				self.setting, self.selection = data, selection
+				self:SetText(data.name or "")
+				local token = Internal:CaptureSettingsRow(self)
+				self:SetScript("OnClick", function()
+					if isInCombat() or not self:IsVisible() or not self:IsEnabled() or not Internal:CanCommitSettingsMouse(self)
+						or not Internal:IsSettingsRowCurrent(token, true)
+					then
+						return
+					end
+					local layoutName, layoutIndex = lib.activeLayoutName, lib:GetActiveLayoutIndex()
+					local generation = lib:GetContextGeneration()
+					if not evaluateVisibility(data, layoutName, layoutIndex) then
+						return
+					end
+					if data.isEnabled then
+						local ok, enabled = pcall(data.isEnabled, layoutName, layoutIndex)
+						if not ok or enabled == false then
+							return
+						end
+					elseif data.disabled then
+						local ok, disabled = pcall(data.disabled, layoutName, layoutIndex)
+						if ok and disabled == true then
+							return
+						end
+					end
+					if isInCombat() or generation ~= lib:GetContextGeneration() or not Internal:IsSettingsRowCurrent(token, true) then
+						return
+					end
+					if data.onClick then
+						securecallfunction(data.onClick, layoutName, layoutIndex)
+					end
+					Internal:RequestRefreshSettings()
+				end)
+				Util:ApplyTooltip(self, self, data.tooltip)
+			end
+			return button
+		end, function(_, button)
+			button:Hide()
+			button:SetScript("OnClick", nil)
+			Util:ApplyTooltip(button, button, nil)
+			button.setting, button.selection = nil, nil
+			button.layoutIndex, button.fixedWidth, button.ignoreInLayout = nil, nil, nil
+		end
+	end,
 	button = buildButton,
 }
 
