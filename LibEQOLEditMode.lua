@@ -1,34 +1,46 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 25000000
-local LibStub = _G.LibStub
-assert(LibStub, MODULE_MAJOR .. " requires LibStub")
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000000
+local _, addon = ...
+local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
+local lib
 
--- Primary sublib name; BASE_MAJOR remains as an alias for existing callers.
-local moduleLib, moduleMinor = LibStub:GetLibrary(MODULE_MAJOR, true)
-local baseLib, baseMinor = LibStub:GetLibrary(BASE_MAJOR, true)
-local lib = moduleLib or baseLib
-local oldMinor = moduleMinor or baseMinor
-
-if baseMinor and (not oldMinor or baseMinor > oldMinor) then
-	lib, oldMinor = baseLib, baseMinor
-end
-
-if oldMinor and oldMinor >= MINOR then
-	LibStub.libs[MODULE_MAJOR] = lib
-	LibStub.minors[MODULE_MAJOR] = oldMinor
-	LibStub.libs[BASE_MAJOR] = lib
-	LibStub.minors[BASE_MAJOR] = oldMinor
-	return
-end
-
-if not lib then
-	lib = LibStub:NewLibrary(MODULE_MAJOR, MINOR)
+if private then
+	addon._loadPrivateLibEQOLEditMode = nil
+	if addon.LibEQOLEditMode then
+		return
+	end
+	lib = {}
 else
-	LibStub.libs[MODULE_MAJOR] = lib
-	LibStub.minors[MODULE_MAJOR] = MINOR
+	local LibStub = _G.LibStub
+	assert(LibStub, MODULE_MAJOR .. " requires LibStub")
+
+	-- Keep both names bound to the highest public version.
+	local moduleLib, moduleMinor = LibStub:GetLibrary(MODULE_MAJOR, true)
+	local baseLib, baseMinor = LibStub:GetLibrary(BASE_MAJOR, true)
+	lib = moduleLib or baseLib
+	local oldMinor = moduleMinor or baseMinor
+
+	if baseMinor and (not oldMinor or baseMinor > oldMinor) then
+		lib, oldMinor = baseLib, baseMinor
+	end
+
+	if oldMinor and oldMinor >= MINOR then
+		LibStub.libs[MODULE_MAJOR] = lib
+		LibStub.minors[MODULE_MAJOR] = oldMinor
+		LibStub.libs[BASE_MAJOR] = lib
+		LibStub.minors[BASE_MAJOR] = oldMinor
+		return
+	end
+
+	if not lib then
+		lib = LibStub:NewLibrary(MODULE_MAJOR, MINOR)
+	else
+		LibStub.libs[MODULE_MAJOR] = lib
+		LibStub.minors[MODULE_MAJOR] = MINOR
+	end
+	LibStub.libs[BASE_MAJOR] = lib
+	LibStub.minors[BASE_MAJOR] = MINOR
 end
-LibStub.libs[BASE_MAJOR] = lib
-LibStub.minors[BASE_MAJOR] = MINOR
 
 -- Namespaces/state ----------------------------------------------------------------
 lib.internal = lib.internal or {}
@@ -267,6 +279,7 @@ end
 
 -- Blizzard frames we also toggle via the manager eye (if they exist)
 Internal.managerExtraFrames = Internal.managerExtraFrames
+	or (private and {})
 	or {
 		"PlayerFrame",
 		"TargetFrame",
@@ -1209,6 +1222,29 @@ local function updateManagerEyeButton()
 	button.allHidden = allHidden
 end
 
+local function anchorPrivateManagerControl(control, kind)
+	local previous
+	for _, child in ipairs({ EditModeManagerFrame:GetChildren() }) do
+		if child._libEQOLPrivateManagerControl == kind
+			and (not previous or child._libEQOLPrivateManagerSlot > previous._libEQOLPrivateManagerSlot)
+		then
+			previous = child
+		end
+	end
+	control._libEQOLPrivateManagerControl = kind
+	control._libEQOLPrivateManagerSlot = previous and previous._libEQOLPrivateManagerSlot + 1 or 1
+	if kind == "eye" then
+		if previous then
+			control:SetPoint("RIGHT", previous, "LEFT", -4, 0)
+		else
+			control:SetPoint("TOPRIGHT", EditModeManagerFrame, "TOPRIGHT", -78, -6)
+		end
+	else
+		control:SetPoint("BOTTOMLEFT", previous or EditModeManagerFrame, "TOPLEFT", 0, 6)
+		control:SetPoint("BOTTOMRIGHT", previous or EditModeManagerFrame, "TOPRIGHT", 0, 6)
+	end
+end
+
 local function ensureManagerEyeButton()
 	if Internal.managerEyeButton or not EditModeManagerFrame then
 		return
@@ -1216,7 +1252,9 @@ local function ensureManagerEyeButton()
 	local close = EditModeManagerFrame.CloseButton
 	local button = CreateFrame("Button", nil, EditModeManagerFrame)
 	button:SetSize(32, 32)
-	if close then
+	if private then
+		anchorPrivateManagerControl(button, "eye")
+	elseif close then
 		button:SetPoint("RIGHT", close, "LEFT", -4, 0)
 	else
 		button:SetPoint("TOPRIGHT", EditModeManagerFrame, "TOPRIGHT", -42, -6)
@@ -1531,8 +1569,12 @@ local function ensureManagerTogglePanel()
 
 	local panel = CreateFrame("Frame", nil, EditModeManagerFrame)
 	panel.ignoreInLayout = true
-	panel:SetPoint("TOPLEFT", EditModeManagerFrame, "BOTTOMLEFT", 0, -6)
-	panel:SetPoint("TOPRIGHT", EditModeManagerFrame, "BOTTOMRIGHT", 0, -6)
+	if private then
+		anchorPrivateManagerControl(panel, "panel")
+	else
+		panel:SetPoint("TOPLEFT", EditModeManagerFrame, "BOTTOMLEFT", 0, -6)
+		panel:SetPoint("TOPRIGHT", EditModeManagerFrame, "BOTTOMRIGHT", 0, -6)
+	end
 	panel:SetHeight(1)
 	panel:SetFrameStrata(EditModeManagerFrame:GetFrameStrata())
 	panel:SetFrameLevel(EditModeManagerFrame:GetFrameLevel())
@@ -5569,4 +5611,8 @@ function Internal:RefreshSettingValues(targetSettings, fromDeferred)
 			Internal.dialog:Layout()
 		end
 	end
+end
+
+if private then
+	addon.LibEQOLEditMode = lib
 end

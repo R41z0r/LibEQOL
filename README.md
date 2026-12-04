@@ -7,14 +7,18 @@ Full docs live at: https://github.com/R41z0r/LibEQOL/wiki
 ## Requirements
 
 - WoW Retail or WoW Forever (uses Blizzard Edit Mode and Settings APIs)
-- LibStub (bundled by most addon frameworks)
+- LibStub for the public entry points (bundled by most addon frameworks)
 
 ## Install / embed
 
 - **Standalone:** Drop `LibEQOL` into `Interface/AddOns` and enable it; it loads automatically.
-- **Embedded:** Place the folder in `libs/` and include `LibEQOL.xml` in your TOC:
+- **Public embed:** Place the folder in `libs/` and load `libs/LibEQOL/LibEQOL.xml` from your TOC, or include it from your addon's XML.
   ```
   <Include file="libs/LibEQOL/LibEQOL.xml" />
+  ```
+- **Private Edit Mode embed:** Load `libs/LibEQOL/LibEQOLEditModePrivate.xml` from your TOC or include it from XML. Access `addon.LibEQOLEditMode` in a Lua file loaded after it, using the addon's private table from `local _, addon = ...`. This entry point needs no LibStub and can run alongside public or private copies loaded by other addons. Each private copy uses the implementation shipped by its own addon, and its manager eye controls the frames registered with that instance.
+  ```xml
+  <Include file="libs/LibEQOL/LibEQOLEditModePrivate.xml" />
   ```
 - **Optional native edit mode:** Keep the default include above unchanged and add this only if you want the native mode:
   ```
