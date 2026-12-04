@@ -754,7 +754,19 @@ local function updateSelectionVisuals(selection, hidden)
 	updateOverlayVisibility(selection, hidden)
 end
 
+function Internal:IsAnchorModeActive()
+	local config = self.anchorModeConfig
+	return lib.isEditing and config and type(config.isActive) == "function" and config.isActive() == true or false
+end
+
 local function isDragAllowed(frame)
+	local anchor = Internal.anchorModeConfig
+	if Internal:IsAnchorModeActive() and type(anchor.canDrag) == "function" then
+		local allowed = anchor.canDrag(frame)
+		if allowed ~= nil then
+			return allowed == true
+		end
+	end
 	local predicate = State.dragPredicates[frame]
 	if predicate == nil then
 		return true
@@ -1226,7 +1238,7 @@ local function updateManagerEyeButton()
 	button.allHidden = allHidden
 end
 
-local function anchorPrivateManagerControl(control, kind)
+local function anchorManagerControl(control, kind)
 	local previous
 	for _, child in ipairs({ EditModeManagerFrame:GetChildren() }) do
 		if child._libEQOLPrivateManagerControl == kind
@@ -1243,6 +1255,12 @@ local function anchorPrivateManagerControl(control, kind)
 		else
 			control:SetPoint("TOPRIGHT", EditModeManagerFrame, "TOPRIGHT", -78, -6)
 		end
+	elseif kind == "anchor" then
+		if previous then
+			control:SetPoint("TOP", previous, "BOTTOM", 0, -4)
+		else
+			control:SetPoint("TOPLEFT", EditModeManagerFrame, "TOPLEFT", 6, -6)
+		end
 	else
 		control:SetPoint("BOTTOMLEFT", previous or EditModeManagerFrame, "TOPLEFT", 0, 6)
 		control:SetPoint("BOTTOMRIGHT", previous or EditModeManagerFrame, "TOPRIGHT", 0, 6)
@@ -1257,7 +1275,7 @@ local function ensureManagerEyeButton()
 	local button = CreateFrame("Button", nil, EditModeManagerFrame)
 	button:SetSize(32, 32)
 	if private then
-		anchorPrivateManagerControl(button, "eye")
+		anchorManagerControl(button, "eye")
 	elseif close then
 		button:SetPoint("RIGHT", close, "LEFT", -4, 0)
 	else
@@ -1306,6 +1324,75 @@ local function ensureManagerEyeButton()
 	button:SetScript("OnLeave", GameTooltip_Hide)
 	Internal.managerEyeButton = button
 	updateManagerEyeButton()
+end
+
+function Internal:UpdateAnchorModeButton()
+	local button = self.managerAnchorModeButton
+	if not button then return end
+	local config = self.anchorModeConfig
+	button:SetShown(lib.isEditing == true and config ~= nil)
+	if not config then return end
+	button.Label:SetText(config.label or config.title or "")
+	button.Label:SetShown(not config.icon)
+	button.Icon:SetTexture(config.icon)
+	button.Icon:SetShown(config.icon ~= nil)
+	local active = self:IsAnchorModeActive()
+	button.Active:SetShown(active)
+	button.Label:SetTextColor(active and 1 or 0.4, active and 0.82 or 0.85, active and 0 or 1)
+	button.Icon:SetVertexColor(1, active and .82 or 1, active and .25 or 1)
+	button:SetEnabled(not ((_G.UnitAffectingCombat and _G.UnitAffectingCombat("player")) or isInCombat()))
+end
+
+function Internal:EnsureAnchorModeButton()
+	if self.managerAnchorModeButton or not EditModeManagerFrame or not self.anchorModeConfig then return end
+	local button = CreateFrame("Button", nil, EditModeManagerFrame)
+	button:SetSize(32, 32)
+	button:SetFrameStrata(EditModeManagerFrame:GetFrameStrata())
+	button:SetFrameLevel(EditModeManagerFrame:GetFrameLevel() + 1)
+	anchorManagerControl(button, "anchor")
+	local roundMask = button:CreateMaskTexture(nil, "BACKGROUND")
+	roundMask:SetAllPoints()
+	roundMask:SetTexture([[Interface\CharacterFrame\TempPortraitAlphaMask]], "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+	local background = button:CreateTexture(nil, "BACKGROUND", nil, -1)
+	background:SetAllPoints()
+	background:SetColorTexture(.045, .045, .05, 1)
+	background:AddMaskTexture(roundMask)
+	button.Background = background
+	local icon = button:CreateTexture(nil, "ARTWORK")
+	icon:SetPoint("CENTER")
+	icon:SetSize(28, 28)
+	button.Icon = icon
+	local label = button:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
+	label:SetPoint("CENTER")
+	label:SetWidth(30)
+	button.Label = label
+	local active = button:CreateTexture(nil, "BACKGROUND")
+	active:SetAllPoints()
+	active:SetColorTexture(1, 0.82, 0, 0.22)
+	active:AddMaskTexture(roundMask)
+	button.Active = active
+	button:SetHighlightTexture([[Interface\Buttons\WHITE8x8]])
+	local highlight = button:GetHighlightTexture()
+	highlight:SetAllPoints()
+	highlight:SetVertexColor(1, 1, 1, .16)
+	highlight:AddMaskTexture(roundMask)
+	button:SetScript("OnClick", function()
+		if isInCombat() then return end
+		local config = Internal.anchorModeConfig
+		if config and type(config.toggle) == "function" then config.toggle() end
+		Internal:UpdateAnchorModeButton()
+	end)
+	button:SetScript("OnEnter", function(widget)
+		local config = Internal.anchorModeConfig
+		if not config or not GameTooltip then return end
+		GameTooltip:SetOwner(widget, "ANCHOR_RIGHT")
+		GameTooltip:SetText(config.title or config.label or "")
+		if config.tooltip then GameTooltip:AddLine(config.tooltip, 1, 1, 1, true) end
+		GameTooltip:Show()
+	end)
+	button:SetScript("OnLeave", GameTooltip_Hide)
+	self.managerAnchorModeButton = button
+	self:UpdateAnchorModeButton()
 end
 
 -- Manager toggle panel -----------------------------------------------------------
@@ -1574,7 +1661,7 @@ local function ensureManagerTogglePanel()
 	local panel = CreateFrame("Frame", nil, EditModeManagerFrame)
 	panel.ignoreInLayout = true
 	if private then
-		anchorPrivateManagerControl(panel, "panel")
+		anchorManagerControl(panel, "panel")
 	else
 		panel:SetPoint("TOPLEFT", EditModeManagerFrame, "BOTTOMLEFT", 0, -6)
 		panel:SetPoint("TOPRIGHT", EditModeManagerFrame, "BOTTOMRIGHT", 0, -6)
@@ -5228,6 +5315,16 @@ local function deriveAnchorAndOffset(frame)
 end
 
 local function adjustPosition(frame, dx, dy)
+	local anchor = Internal:IsAnchorModeActive() and Internal.anchorModeConfig
+	local generation = lib:GetContextGeneration()
+	if anchor and type(anchor.dragStart) == "function" then
+		anchor.dragStart(frame)
+		if generation ~= lib:GetContextGeneration() or anchor ~= Internal.anchorModeConfig
+			or not Internal:IsAnchorModeActive() or isInCombat()
+		then
+			return
+		end
+	end
 	local scale = frame:GetScale() or 1
 	local point, relativeTo, relativePoint, x, y = frame:GetPoint(1)
 	if not point then
@@ -5237,6 +5334,12 @@ local function adjustPosition(frame, dx, dy)
 	y = (y or 0) + dy / scale
 	frame:ClearAllPoints()
 	frame:SetPoint(point, relativeTo or UIParent, relativePoint or point, x, y)
+	if anchor then
+		if type(anchor.dragStop) == "function" then
+			anchor.dragStop(frame)
+		end
+		return
+	end
 	Internal:TriggerCallback(frame, point, roundOffset(x), roundOffset(y))
 end
 
@@ -5327,9 +5430,15 @@ function Internal:CancelSelectionDrag()
 	end
 	self:ClearSelectionSnapPreview(frame)
 	if context.handler == State.frameHandlers[frame] and context.selection == State.selectionRegistry[frame] then
-		local defaults = State.defaultPositions[frame]
-		if defaults and type(defaults.onDragCancel) == "function" then
-			securecallfunction(defaults.onDragCancel, frame)
+		if context.anchor then
+			if type(context.anchor.dragCancel) == "function" then
+				securecallfunction(context.anchor.dragCancel, frame)
+			end
+		else
+			local defaults = State.defaultPositions[frame]
+			if defaults and type(defaults.onDragCancel) == "function" then
+				securecallfunction(defaults.onDragCancel, frame)
+			end
 		end
 	end
 end
@@ -5350,6 +5459,15 @@ local function beginSelectionDrag(self)
 	then
 		return
 	end
+	local anchor = Internal:IsAnchorModeActive() and Internal.anchorModeConfig
+	if anchor and type(anchor.dragStart) == "function" then
+		anchor.dragStart(frame)
+		if anchor ~= Internal.anchorModeConfig or not Internal:IsAnchorModeActive() or isInCombat()
+			or generation ~= lib:GetContextGeneration() or State.selectionRegistry[frame] ~= self or Internal.activeSelectionDrag
+		then
+			return
+		end
+	end
 	hideOverlapMenu()
 	frame:SetMovable(true)
 	frame:StartMoving()
@@ -5357,9 +5475,10 @@ local function beginSelectionDrag(self)
 		frame = frame,
 		selection = self,
 		handler = State.frameHandlers[frame],
-		generation = lib:GetContextGeneration(),
+		generation = generation,
+		anchor = anchor,
 	}
-	if EditModeMagnetismManager and EditModeManagerFrame and EditModeManagerFrame.SetSnapPreviewFrame then
+	if not anchor and EditModeMagnetismManager and EditModeManagerFrame and EditModeManagerFrame.SetSnapPreviewFrame then
 		EditModeManagerFrame:SetSnapPreviewFrame(frame)
 	end
 end
@@ -5374,7 +5493,8 @@ local function finishSelectionDrag(self)
 	if Internal.activeSelectionDrag ~= context then
 		return
 	end
-	if not allowed or context.generation ~= lib:GetContextGeneration() or context.handler ~= State.frameHandlers[parent]
+	local anchor = Internal:IsAnchorModeActive() and Internal.anchorModeConfig
+	if not allowed or anchor ~= context.anchor or context.generation ~= lib:GetContextGeneration() or context.handler ~= State.frameHandlers[parent]
 		or State.selectionRegistry[parent] ~= self
 	then
 		Internal:CancelSelectionDrag()
@@ -5383,6 +5503,12 @@ local function finishSelectionDrag(self)
 	Internal.activeSelectionDrag = nil
 	parent:StopMovingOrSizing()
 	Internal:ClearSelectionSnapPreview(parent)
+	if anchor then
+		if type(anchor.dragStop) == "function" then
+			anchor.dragStop(parent)
+		end
+		return
+	end
 	if EditModeMagnetismManager and EditModeManagerFrame and EditModeManagerFrame.IsSnapEnabled and EditModeManagerFrame:IsSnapEnabled() then
 		EditModeMagnetismManager:ApplyMagnetism(parent)
 	end
@@ -5472,6 +5598,13 @@ local function selectSelection(selection)
 	if isInCombat() or not selection then
 		return
 	end
+	local anchor = Internal:IsAnchorModeActive() and Internal.anchorModeConfig
+	if anchor and type(anchor.select) == "function" and anchor.select(selection.parent) == true then
+		if not isInCombat() then
+			selection.parent:SetMovable(isDragAllowed(selection.parent))
+		end
+		return
+	end
 	resetSelectionIndicators()
 	if EditModeManagerFrame and EditModeManagerFrame.ClearSelectedSystem then
 		EditModeManagerFrame:ClearSelectedSystem()
@@ -5538,7 +5671,7 @@ end
 
 function lib:OpenFrameSettings(frame, groupId)
 	local selection = frame and State.selectionRegistry[frame]
-	if not (lib.isEditing and selection and not isInCombat()) then
+	if not (lib.isEditing and selection and not isInCombat() and not Internal:IsAnchorModeActive()) then
 		return false
 	end
 	if groupId then
@@ -5607,11 +5740,13 @@ local function handleSelectionMouseDown(self)
 	hideOverlapMenu()
 	local cx, cy = getCursorPositionUI()
 	local hits = collectOverlappingSelections(cx, cy)
-	if #hits <= 1 and self.isSelected then
+	if #hits <= 1 and self.isSelected and not Internal:IsAnchorModeActive() then
 		return
 	end
 	if #hits > 1 then
-		selectSelection(self)
+		if not Internal:IsAnchorModeActive() then
+			selectSelection(self)
+		end
 		showOverlapMenu(hits, cx, cy, self)
 		return
 	end
@@ -5639,6 +5774,7 @@ overlapGlobalFrame:RegisterEvent("GLOBAL_MOUSE_DOWN")
 overlapGlobalFrame:SetScript("OnEvent", overlapGlobalMouseDown)
 
 local function onEditModeEnter()
+	Internal:EnsureAnchorModeButton()
 	lib:InvalidateContext("enter")
 	-- GetLayouts is allocation-heavy; only refresh when cache is missing.
 	if not lib.activeLayoutIndex or not State.layoutSnapshot then
@@ -5646,6 +5782,7 @@ local function onEditModeEnter()
 	end
 	restoreManagerExtraFrames(true)
 	lib.isEditing = true
+	Internal:UpdateAnchorModeButton()
 	resetSelectionIndicators()
 	Internal:RefreshManagerTogglePanel()
 	for _, callback in next, lib.eventHandlersEnter do
@@ -5656,6 +5793,7 @@ end
 local function onEditModeExit()
 	lib:InvalidateContext("exit")
 	lib.isEditing = false
+	Internal:UpdateAnchorModeButton()
 	resetSelectionIndicators(true)
 	hideOverlapMenu()
 	updateManagerEyeButton()
@@ -5704,6 +5842,7 @@ function Internal:EnsureDialog()
 			elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
 				Layout:HandleSpecChanged()
 			end
+			Internal:UpdateAnchorModeButton()
 			if lib.isEditing then
 				Internal:RefreshManagerTogglePanel()
 			end
@@ -5757,10 +5896,18 @@ function lib:AddFrame(frame, callback, default)
 	selection:SetScript("OnDragStart", beginSelectionDrag)
 	selection:SetScript("OnDragStop", finishSelectionDrag)
 	selection:SetScript("OnKeyDown", function(selectionFrame, key)
-		if not selectionFrame.isSelected or isInCombat() then
+		if isInCombat() then
 			return
 		end
-		if not isDragAllowed(selectionFrame.parent) then
+		if Internal:IsAnchorModeActive() then
+			local anchor = Internal.anchorModeConfig
+			local canDrag = anchor.canDrag
+			if Internal.activeSelectionDrag or type(canDrag) ~= "function" or canDrag(selectionFrame.parent) ~= true
+				or anchor ~= Internal.anchorModeConfig or not Internal:IsAnchorModeActive()
+			then
+				return
+			end
+		elseif not selectionFrame.isSelected or not isDragAllowed(selectionFrame.parent) then
 			return
 		end
 		local step = IsShiftKeyDown() and 10 or 1
@@ -6052,6 +6199,26 @@ end
 
 function lib:AddManagerCheckbox(data)
 	return lib:AddManagerToggle(data)
+end
+
+function lib:ConfigureAnchorMode(config)
+	assert(config == nil or type(config) == "table", "config must be a table")
+	if config ~= Internal.anchorModeConfig then
+		Internal:CancelSelectionDrag()
+	end
+	Internal.anchorModeConfig = config
+	if config and EditModeManagerFrame then
+		Internal:EnsureDialog()
+		if EditModeManagerFrame:IsShown() and not lib.isEditing then
+			onEditModeEnter()
+		end
+	end
+	Internal:EnsureAnchorModeButton()
+	Internal:UpdateAnchorModeButton()
+end
+
+function lib:RefreshAnchorModeButton()
+	Internal:UpdateAnchorModeButton()
 end
 
 function lib:AddManagerCategory(data)
