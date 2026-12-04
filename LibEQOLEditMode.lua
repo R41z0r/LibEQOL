@@ -3937,6 +3937,37 @@ for kind, maker in pairs(builders) do
 	Pools:Create(kind, creator, resetter)
 end
 
+-- Read caches live only for one synchronous render. Later dropdown callbacks
+-- and other events must resolve their current settings independently.
+function Internal:GetSettingsReadCache(owner)
+	local scope = self.settingsReadScope
+	if not scope then return nil end
+	local cache = scope.caches[owner]
+	if not cache then cache = {}; scope.caches[owner] = cache end
+	return cache
+end
+
+function Internal:InvalidateSettingsReadCache(owner)
+	local scope = self.settingsReadScope
+	while scope do
+		scope.caches[owner] = nil
+		scope = scope.parent
+	end
+end
+
+function Internal:WithSettingsReadScope(callback, ...)
+	local previous = self.settingsReadScope
+	self.settingsReadScope = { parent = previous, caches = {} }
+	local function finish(ok, ...)
+		self.settingsReadScope = previous
+		-- A nested render may normalize or replace settings used by its caller.
+		if previous then previous.caches = {} end
+		if not ok then error((...), 0) end
+		return ...
+	end
+	return finish(pcall(callback, ...))
+end
+
 -- Dialog ---------------------------------------------------------------------------
 local Dialog = {}
 
@@ -4355,7 +4386,7 @@ function Dialog:Update(selection)
 	self:Layout()
 end
 
-function Dialog:UpdateSettings()
+local function updateDialogSettings(self)
 	Pools:ReleaseAll()
 	local settings, num = getDialogSettings(self)
 	local layoutName = lib.activeLayoutName
@@ -4421,6 +4452,10 @@ function Dialog:UpdateSettings()
 	if self.Settings and self.Settings.Layout then
 		self.Settings:Layout()
 	end
+end
+
+function Dialog:UpdateSettings()
+	return Internal:WithSettingsReadScope(updateDialogSettings, self)
 end
 
 function Dialog:UpdateButtons()
@@ -5832,11 +5867,7 @@ function Internal:RequestRefreshSettingValues(targetSettings)
 	self:_scheduleSettingsRefresh(0)
 end
 
-function Internal:RefreshSettings(fromDeferred)
-	if not fromDeferred and self:IsSettingsInteractionActive() then
-		self:RequestRefreshSettings()
-		return
-	end
+local function refreshDialogSettings()
 	if not (Internal.dialog and Internal.dialog:IsShown()) then
 		return
 	end
@@ -5900,11 +5931,15 @@ function Internal:RefreshSettings(fromDeferred)
 	end
 end
 
-function Internal:RefreshSettingValues(targetSettings, fromDeferred)
+function Internal:RefreshSettings(fromDeferred)
 	if not fromDeferred and self:IsSettingsInteractionActive() then
-		self:RequestRefreshSettingValues(targetSettings)
+		self:RequestRefreshSettings()
 		return
 	end
+	return self:WithSettingsReadScope(refreshDialogSettings)
+end
+
+local function refreshDialogSettingValues(targetSettings)
 	if not (Internal.dialog and Internal.dialog:IsShown()) then
 		return
 	end
@@ -5987,6 +6022,14 @@ function Internal:RefreshSettingValues(targetSettings, fromDeferred)
 			Internal.dialog:Layout()
 		end
 	end
+end
+
+function Internal:RefreshSettingValues(targetSettings, fromDeferred)
+	if not fromDeferred and self:IsSettingsInteractionActive() then
+		self:RequestRefreshSettingValues(targetSettings)
+		return
+	end
+	return self:WithSettingsReadScope(refreshDialogSettingValues, targetSettings)
 end
 
 if private then
