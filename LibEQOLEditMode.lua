@@ -520,6 +520,7 @@ lib.SettingType.MultiDropdown = "MultiDropdown"
 lib.SettingType.Divider = "Divider"
 lib.SettingType.Collapsible = "Collapsible"
 lib.SettingType.Input = "Input"
+lib.SettingType.SoundDropdown = "SoundDropdown"
 
 -- Debug toggle lives on internal; defaults to false
 Internal.debugEnabled = Internal.debugEnabled or false
@@ -2504,6 +2505,91 @@ local function dropdownSet(data)
 	Internal:RequestRefreshSettings()
 end
 
+do
+	local function playSoundDropdownPreview(data, option)
+		if not (data and option) then return end
+		local value = option.value ~= nil and option.value or option.text
+		if value == nil or value == "" then return end
+
+		if type(data.previewSoundFunc) == "function" then
+			local ok = pcall(data.previewSoundFunc, value, option, data)
+			if ok then return end
+		end
+
+		local sound
+		if type(data.soundResolver) == "function" then
+			local ok, resolved = pcall(data.soundResolver, value, option, data)
+			if ok and resolved then sound = resolved end
+		end
+		local stub = not private and _G.LibStub
+		if not sound and stub and type(value) == "string" then
+			local lsm = stub("LibSharedMedia-3.0", true)
+			if lsm then sound = lsm:Fetch("sound", value, true) end
+		end
+		sound = sound or value
+
+		local channel = data.playbackChannel or "Master"
+		local soundID = tonumber(sound)
+		if soundID and _G.PlaySound then
+			_G.PlaySound(soundID, channel)
+		elseif type(sound) == "string" and sound ~= "" and _G.PlaySoundFile then
+			_G.PlaySoundFile(sound, channel)
+		end
+	end
+
+	function Internal:AttachSoundDropdownPreview(description, data, option, token)
+		if not (description and description.AddInitializer) then
+			return
+		end
+		description:AddInitializer(function(button)
+			local label = button.fontString
+			local value = option and (option.value ~= nil and option.value or option.text)
+			if not (label and button.AttachFrame) or value == nil or value == "" then
+				return
+			end
+			local preview = button:AttachFrame("Button")
+			preview:SetFrameStrata(button:GetFrameStrata())
+			preview:SetFrameLevel(button:GetFrameLevel() + 2)
+			preview:SetSize(18, 18)
+			-- An attached region contributes to the menu width and is recycled with the row.
+			preview:SetPoint("LEFT", label, "RIGHT", 8, 0)
+			preview:SetMouseClickEnabled(true)
+			preview:SetMouseMotionEnabled(true)
+			if preview.SetPropagateMouseClicks then
+				preview:SetPropagateMouseClicks(false)
+			end
+			local icon = preview:AttachTexture()
+			icon:SetAllPoints()
+			icon:SetTexture([[Interface\Common\VoiceChat-Speaker]])
+			icon:SetVertexColor(0.78, 0.72, 0.62, 1)
+			icon:Show()
+			preview:SetScript("OnEnter", function(widget)
+				icon:SetVertexColor(1, 0.82, 0.35, 1)
+				if GameTooltip then
+					GameTooltip:SetOwner(widget, "ANCHOR_RIGHT")
+					GameTooltip:SetText(option.text or option.label or _G.SOUND or "Sound")
+					GameTooltip:Show()
+				end
+			end)
+			preview:SetScript("OnLeave", function()
+				icon:SetVertexColor(0.78, 0.72, 0.62, 1)
+				if GameTooltip then
+					GameTooltip:Hide()
+				end
+			end)
+			preview:SetScript("OnClick", function(widget, mouseButton)
+				if mouseButton == "LeftButton" and Internal:IsSettingsRowCurrent(token) then
+					if widget.StopPropagation then
+						widget:StopPropagation()
+					end
+					playSoundDropdownPreview(data, option)
+				end
+			end)
+			preview:Show()
+		end)
+	end
+end
+
 local function buildDropdown()
 	local mixin = {}
 
@@ -2530,19 +2616,38 @@ local function buildDropdown()
 				if data.height then
 					rootDescription:SetScrollMode(data.height)
 				end
-				pcall(data.generator, owner, rootDescription, data)
+				if data.kind == lib.SettingType.SoundDropdown then
+					local token = Internal:CaptureSettingsRow(self)
+					local function attachPreview(description, value, label)
+						local option = type(value) == "table" and value or { value = value, text = label }
+						Internal:AttachSoundDropdownPreview(description, data, option, token)
+					end
+					pcall(data.generator, owner, rootDescription, data, attachPreview)
+				else
+					pcall(data.generator, owner, rootDescription, data)
+				end
 			end)
 		elseif data.values then
 			self.Dropdown:SetupMenu(function(_, rootDescription)
 				if data.height then
 					rootDescription:SetScrollMode(data.height)
 				end
-				for _, value in next, data.values do
-					rootDescription:CreateRadio(value.text, dropdownGet, dropdownSet, {
-						get = data.get,
-						set = data.set,
-						value = value.value or value.text,
-					})
+				local values = data.values
+				if type(values) == "function" then
+					values = values(lib.activeLayoutName, lib:GetActiveLayoutIndex())
+				end
+				local isSound = data.kind == lib.SettingType.SoundDropdown
+				local token = isSound and Internal:CaptureSettingsRow(self)
+				for _, value in next, values or {} do
+					local label = value.text or value.label
+					local option = { get = data.get, set = data.set, value = value.value, text = label }
+					if option.value == nil then
+						option.value = label
+					end
+					local radio = rootDescription:CreateRadio(label, dropdownGet, dropdownSet, option)
+					if isSound then
+						Internal:AttachSoundDropdownPreview(radio, data, option, token)
+					end
 				end
 			end)
 		end
@@ -3921,6 +4026,7 @@ end
 local builders = {
 	[lib.SettingType.Checkbox] = buildCheckbox,
 	[lib.SettingType.Dropdown] = buildDropdown,
+	[lib.SettingType.SoundDropdown] = buildDropdown,
 	[lib.SettingType.MultiDropdown] = buildMultiDropdown,
 	[lib.SettingType.Slider] = buildSlider,
 	[lib.SettingType.Input] = buildInput,
