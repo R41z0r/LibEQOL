@@ -1,5 +1,24 @@
 # Changelog
 
+## [26] - Unreleased
+
+Added:
+
+- EditMode: Add a private embedding entry point. Addons can load their bundled implementation without LibStub and access it through their own addon table. The public LibStub entry point remains available.
+- EditMode: Add opt-in settings navigation, independently pooled settings views, and `OpenFrameSettings` for opening a registered frame or focusing a settings group.
+- EditMode: Add opt-in anchor mode controls, configurable manager panels with show/hide-all actions and saved positioning, dropdown sound previews, and inline Action rows.
+- EditMode: Expose context generations and a `context` callback so addons can discard deferred work after layout, specialization, or editor changes.
+
+Optimized:
+
+- EditMode: Batch manager panel refreshes and avoid rebuilding the panel while it is hidden.
+- EditMode: Load frame settings on first use and provide a per-render read cache for settings callbacks.
+
+Fixed:
+
+- EditMode: Scope deferred refreshes to the instance that owns the active control. Ignore stale dropdown, color picker, input, and slider interactions after a row or context changes.
+- EditMode: Skip invalid snapping targets and cancel stale drag sessions on context changes or combat. Clean up protected movement and snap previews when combat ends.
+
 ## [25] - 2026-12-04
 
 Fixed:
