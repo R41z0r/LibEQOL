@@ -2071,6 +2071,7 @@ function Layout:HandleLayoutsChanged(_, layoutInfo)
 	syncLayoutNameCache(State.layoutSnapshot)
 
 	if layoutName and layoutIndex and (layoutName ~= lib.activeLayoutName or layoutIndex ~= lib.activeLayoutIndex) then
+		lib:InvalidateContext("layout")
 		lib.activeLayoutName = layoutName
 		lib.activeLayoutIndex = layoutIndex
 		for _, callback in next, lib.eventHandlersLayout do
@@ -2080,6 +2081,7 @@ function Layout:HandleLayoutsChanged(_, layoutInfo)
 end
 
 function Layout:HandleSpecChanged()
+	lib:InvalidateContext("spec")
 	-- if not lib.isEditing then return end
 	if C_EditMode and C_EditMode.GetLayouts then
 		local layouts = C_EditMode.GetLayouts()
@@ -2145,11 +2147,239 @@ function Layout:HandleLayoutAdded(addedLayoutIndex, activateNewLayout, isLayoutI
 	end
 end
 
+-- Editor context is independent of localized layout names and preset counts.
+function lib:GetContextGeneration() return self.contextGeneration or 0 end
+
+function lib:InvalidateContext(reason)
+	self.contextGeneration = self:GetContextGeneration() + 1
+	Internal._refreshQueued = nil
+	Internal._refreshValuesQueued = nil
+	Internal._refreshValueTargets = nil
+	Internal.pendingDialogSettingsUpdate = nil
+	Internal:CloseSettingsInteractions(false)
+	for _, callback in next, self.eventHandlersContext or {} do
+		securecallfunction(callback, self.contextGeneration, reason)
+	end
+end
+
+-- Settings interactions belong to their pooled row and editor generation.
+function Internal:FindSettingsRow(control)
+	while control do
+		if control._eqolSettingsRow == self then return control end
+		control = control.GetParent and control:GetParent()
+	end
+end
+
+function Internal:CaptureSettingsRow(row)
+	return { row = row, version = row._eqolSettingsVersion, setting = row.setting,
+		generation = lib:GetContextGeneration() }
+end
+
+function Internal:IsSettingsRowCurrent(token, allowNewGeneration)
+	return token and token.row._eqolSettingsRow == self and token.row._eqolSettingsVersion == token.version and token.row.setting == token.setting
+		and (allowNewGeneration or token.generation == lib:GetContextGeneration())
+end
+
+function Internal:GetOwnedSettingsMenu()
+	local manager = _G.Menu and _G.Menu.GetManager and _G.Menu.GetManager()
+	local menu = manager and manager.GetOpenMenu and manager:GetOpenMenu()
+	local owner = menu and menu.GetOwnerRegion and menu:GetOwnerRegion()
+	local row = self:FindSettingsRow(owner)
+	if row and row:IsShown() then return menu, owner end
+end
+
+function Internal:IsOwnedSettingsColorPicker(token)
+	token = token or self.settingsColorOwner
+	local picker = _G.ColorPickerFrame
+	return token and picker and picker.GetExtraInfo and picker:GetExtraInfo() == token
+end
+
+function Internal:ShowSettingsColorPicker(row, info)
+	local token = self:CaptureSettingsRow(row)
+	self.settingsColorOwner = token
+	info.extraInfo = token
+	for _, key in ipairs({ "swatchFunc", "opacityFunc", "cancelFunc" }) do
+		local callback = info[key]
+		if callback then
+			info[key] = function(...)
+				if Internal.settingsColorOwner == token and Internal:IsSettingsRowCurrent(token) and Internal:IsOwnedSettingsColorPicker(token) then return callback(...) end
+			end
+		end
+	end
+	_G.ColorPickerFrame:SetupColorPickerAndShow(info)
+end
+
+function Internal:CloseSettingsInteractions(commit, onlyRow)
+	if self.settingsInteractionsClosing then return end
+	self.settingsInteractionsClosing = true
+	local ok, err = pcall(self.CloseSettingsInteractionsForRows, self, commit, onlyRow)
+	self.settingsInputDiscarding = nil
+	self.settingsInteractionsClosing = nil
+	if not ok then error(err) end
+end
+
+function Internal:ScheduleSettingsMouseCleanup()
+	if self.settingsMouseCleanupScheduled or not (C_Timer and C_Timer.After) then
+		return
+	end
+	self.settingsMouseCleanupScheduled = true
+	C_Timer.After(0.05, function()
+		self.settingsMouseCleanupScheduled = nil
+		local held
+		for button, token in pairs(self.settingsMouseOwners) do
+			if token.discard then
+				if _G.IsMouseButtonDown(button) then
+					held = true
+				else
+					self.settingsMouseOwners[button] = nil
+				end
+			end
+		end
+		if held then
+			self:ScheduleSettingsMouseCleanup()
+		end
+	end)
+end
+
+function Internal:CloseSettingsInteractionsForRows(commit, onlyRow)
+	self.settingsInputDiscarding = not commit
+	local focus = _G.GetCurrentKeyBoardFocus and _G.GetCurrentKeyBoardFocus()
+	local row = self:FindSettingsRow(focus)
+	if row and focus._eqolSettingsFocusToken and not self:IsSettingsRowCurrent(focus._eqolSettingsFocusToken) then self.settingsInputDiscarding = true end
+	if row and (not onlyRow or onlyRow == row) and focus.ClearFocus then focus:ClearFocus() end
+	self.settingsInputDiscarding = nil
+	for button, token in pairs(self.settingsMouseOwners or {}) do
+		if not onlyRow or token.row == onlyRow then
+			if _G.IsMouseButtonDown and _G.IsMouseButtonDown(button) then
+				token.discard = true
+				self:ScheduleSettingsMouseCleanup()
+			else
+				self.settingsMouseOwners[button] = nil
+			end
+		end
+	end
+	local menu, owner = self:GetOwnedSettingsMenu()
+	if menu and (not onlyRow or self:FindSettingsRow(owner) == onlyRow) then
+		if owner.CloseMenu then owner:CloseMenu() else menu:Close() end
+	end
+	local legacy = self:FindSettingsRow(_G.UIDROPDOWNMENU_OPEN_MENU)
+	if legacy and (not onlyRow or legacy == onlyRow) and _G.CloseDropDownMenus then _G.CloseDropDownMenus() end
+	local token = self.settingsColorOwner
+	if token and (not onlyRow or token.row == onlyRow) then
+		self.settingsColorOwner = nil
+		if self:IsOwnedSettingsColorPicker(token) then _G.ColorPickerFrame:Hide() end
+	end
+end
+
+function Internal:GuardSettingsMenu(root, token)
+	if not root.EnumerateElementDescriptions then return end
+	for _, description in root:EnumerateElementDescriptions() do
+		local selected = description.isSelected
+		if type(selected) == "function" then
+			description:SetIsSelected(function(...)
+				if Internal:IsSettingsRowCurrent(token) then return selected(...) end
+				return false
+			end)
+		end
+		local responder = description.responder
+		if type(responder) == "function" then
+			description:SetResponder(function(...)
+				if Internal:IsSettingsRowCurrent(token) then return responder(...) end
+			end)
+		end
+		self:GuardSettingsMenu(description, token)
+	end
+end
+
+function Internal:HookSettingsInputs(control)
+	if not control._eqolSettingsInputHooks then
+		control._eqolSettingsInputHooks = true
+		if control.HasScript and control:HasScript("OnMouseDown") then
+			control:HookScript("OnMouseDown", function(widget, button)
+				local owner = Internal:FindSettingsRow(widget)
+				if owner and button then
+					local token = Internal:CaptureSettingsRow(owner)
+					token.button = button
+					Internal.settingsMouseOwners = Internal.settingsMouseOwners or {}
+					Internal.settingsMouseOwners[button] = token
+				end
+			end)
+			control:HookScript("OnMouseUp", function(_, button)
+				local owners = Internal.settingsMouseOwners
+				local token = owners and owners[button]
+				if token and not token.discard then owners[button] = nil end
+			end)
+		end
+		if control.HasScript and control:HasScript("OnEditFocusGained") then
+			control:HookScript("OnEditFocusGained", function(widget)
+				local owner = Internal:FindSettingsRow(widget)
+				if owner then widget._eqolSettingsFocusToken = Internal:CaptureSettingsRow(owner) end
+			end)
+		end
+	end
+	for _, child in ipairs({ control:GetChildren() }) do self:HookSettingsInputs(child) end
+end
+
+function Internal:CanCommitSettingsMouse(row)
+	for button, token in pairs(self.settingsMouseOwners or {}) do
+		if token.row == row and (token.discard or not self:IsSettingsRowCurrent(token)) then
+			if self.settingsMouseCleanupScheduled or (_G.IsMouseButtonDown and _G.IsMouseButtonDown(button)) then
+				return false
+			end
+			self.settingsMouseOwners[button] = nil
+		end
+	end
+	return true
+end
+
+function Internal:CanCommitSettingsInput(control)
+	return not self.settingsInputDiscarding and (not control._eqolSettingsFocusToken or self:IsSettingsRowCurrent(control._eqolSettingsFocusToken))
+end
+
+function Internal:InitializeSettingsRow(row)
+	row._eqolSettingsRow = self
+	row._eqolSettingsVersion = 0
+	local setup = row.Setup
+	if setup then
+		row.Setup = function(widget, ...)
+			widget._eqolSettingsVersion = widget._eqolSettingsVersion + 1
+			setup(widget, ...)
+			Internal:HookSettingsInputs(widget)
+		end
+	end
+	for _, dropdown in pairs({ row.Dropdown, row.OldDropdown, row.Control and row.Control.Dropdown }) do
+		if dropdown.SetupMenu and not dropdown._eqolSettingsMenuGuard then
+			dropdown._eqolSettingsMenuGuard = true
+			local setupMenu = dropdown.SetupMenu
+			dropdown.SetupMenu = function(widget, generator, ...)
+				local token = Internal:CaptureSettingsRow(row)
+				return setupMenu(widget, function(owner, root)
+					if not Internal:IsSettingsRowCurrent(token, true) then return end
+					local menuToken = Internal:CaptureSettingsRow(row)
+					generator(owner, root)
+					Internal:GuardSettingsMenu(root, menuToken)
+				end, ...)
+			end
+		end
+	end
+	return row
+end
+
+function Internal:RetireSettingsRow(row)
+	self:CloseSettingsInteractions(false, row)
+	row._eqolSettingsVersion = (row._eqolSettingsVersion or 0) + 1
+end
+
 -- Pools ----------------------------------------------------------------------------
 local Pools = {}
 
 function Pools:Create(kind, creator, resetter)
-	local pool = CreateUnsecuredObjectPool(creator, resetter)
+	local pool = CreateUnsecuredObjectPool(function(...)
+		return Internal:InitializeSettingsRow(creator(...))
+	end, function(owner, row, ...)
+		Internal:RetireSettingsRow(row)
+		resetter(owner, row, ...)
+	end)
 	local acquire = pool.Acquire
 	pool.Acquire = function(poolObj, parent)
 		local obj, new = acquire(poolObj)
@@ -2694,7 +2924,7 @@ local function buildColor()
 
 	function mixin:OnClick()
 		local prev = { r = self.r or 1, g = self.g or 1, b = self.b or 1, a = self.a }
-		ColorPickerFrame:SetupColorPickerAndShow({
+		Internal:ShowSettingsColorPicker(self, {
 			r = prev.r,
 			g = prev.g,
 			b = prev.b,
@@ -2848,7 +3078,7 @@ local function buildCheckboxColor()
 		if not apply then
 			return
 		end
-		ColorPickerFrame:SetupColorPickerAndShow({
+		Internal:ShowSettingsColorPicker(self, {
 			r = prev.r,
 			g = prev.g,
 			b = prev.b,
@@ -3029,7 +3259,7 @@ local function buildDropdownColor()
 		if not apply then
 			return
 		end
-		ColorPickerFrame:SetupColorPickerAndShow({
+		Internal:ShowSettingsColorPicker(self, {
 			r = prev.r,
 			g = prev.g,
 			b = prev.b,
@@ -3193,6 +3423,9 @@ local function buildInput()
 	end
 
 	function mixin:CommitInput()
+		if not Internal:CanCommitSettingsInput(self.Input) then
+			return
+		end
 		if not self.setting or self.readOnly then
 			self:SetValue(self.currentValue)
 			return
@@ -3394,7 +3627,7 @@ local function buildSlider()
 	end
 
 	function mixin:OnSliderValueChanged(value)
-		if not self.initInProgress then
+		if not self.initInProgress and Internal:CanCommitSettingsMouse(self) then
 			-- Avoid redundant setter calls on identical values (helps rapid slider drags).
 			if value ~= self.currentValue then
 				self.setting.set(lib.activeLayoutName, value, lib:GetActiveLayoutIndex())
@@ -3442,6 +3675,9 @@ local function buildSlider()
 		frame.Input = input
 
 		local function commitInput(box)
+			if not Internal:CanCommitSettingsInput(box) then
+				return
+			end
 			if not box:IsEnabled() then
 				return
 			end
@@ -4072,6 +4308,15 @@ function Dialog:Update(selection)
 	if not context then
 		return
 	end
+	local changingContext = self.context and (getDialogFrame(self) ~= context.frame or self.mode ~= context.mode)
+	if not changingContext and self.context and self:IsShown() and Internal:IsSettingsInteractionActive() then
+		Internal:RequestDialogSettingsUpdate(self, context)
+		return
+	end
+	Internal.pendingDialogSettingsUpdate = nil
+	if changingContext then
+		Internal:CloseSettingsInteractions(true)
+	end
 	self.context = context
 	self.mode = context.mode
 	self.selection = context.selection
@@ -4508,6 +4753,8 @@ function Internal.CreateDialog()
 	end
 
 	dialog:HookScript("OnHide", function(self)
+		Internal.pendingDialogSettingsUpdate = nil
+		Internal:CloseSettingsInteractions(true)
 		if self.mode == "standalone" then
 			local context = self.context
 			self.context = nil
@@ -4869,6 +5116,7 @@ overlapGlobalFrame:RegisterEvent("GLOBAL_MOUSE_DOWN")
 overlapGlobalFrame:SetScript("OnEvent", overlapGlobalMouseDown)
 
 local function onEditModeEnter()
+	lib:InvalidateContext("enter")
 	-- GetLayouts is allocation-heavy; only refresh when cache is missing.
 	if not lib.activeLayoutIndex or not State.layoutSnapshot then
 		updateActiveLayoutFromAPI()
@@ -4883,6 +5131,7 @@ local function onEditModeEnter()
 end
 
 local function onEditModeExit()
+	lib:InvalidateContext("exit")
 	lib.isEditing = false
 	resetSelectionIndicators(true)
 	hideOverlapMenu()
@@ -4900,6 +5149,7 @@ lib.eventHandlersLayoutAdded = lib.eventHandlersLayoutAdded or {}
 lib.eventHandlersLayoutDeleted = lib.eventHandlersLayoutDeleted or {}
 lib.eventHandlersLayoutRenamed = lib.eventHandlersLayoutRenamed or {}
 lib.eventHandlersSpec = lib.eventHandlersSpec or {}
+lib.eventHandlersContext = lib.eventHandlersContext or {}
 lib.eventHandlersLayoutDuplicate = lib.eventHandlersLayoutDuplicate or {}
 
 function Internal:EnsureDialog()
@@ -5280,7 +5530,9 @@ end
 function lib:SetFrameSettingsResetVisible(frame, showReset)
 	State.settingsResetToggles[frame] = not not showReset
 	if Internal.dialog and getDialogFrame(Internal.dialog) == frame then
-		Internal.dialog:UpdateSettings()
+		local dialog = Internal.dialog
+		dialog.Settings.ResetButton:SetShown(getDialogShowSettingsReset(dialog) == true)
+		dialog:Layout()
 	end
 end
 
@@ -5337,6 +5589,8 @@ function lib:RegisterCallback(event, callback)
 		table.insert(lib.eventHandlersLayoutDeleted, callback)
 	elseif event == "layoutrenamed" then
 		table.insert(lib.eventHandlersLayoutRenamed, callback)
+	elseif event == "context" then
+		table.insert(lib.eventHandlersContext, callback)
 	elseif event == "spec" then
 		table.insert(lib.eventHandlersSpec, callback)
 	elseif event == "layoutduplicate" then
@@ -5417,16 +5671,29 @@ function Internal:GetFrameButtons(frame)
 	end
 end
 
-local function hasOpenDropdownMenu()
-	local menuSystem = _G.Menu
-	local menuManager = menuSystem and menuSystem.GetManager and menuSystem.GetManager()
-	if menuManager and menuManager.GetOpenMenu then
-		local ok, openMenu = pcall(menuManager.GetOpenMenu, menuManager)
-		if ok and openMenu then
-			return true
+function Internal:IsSettingsInteractionActive()
+	if self.settingsInteractionsClosing then return true end
+	if self:GetOwnedSettingsMenu() then return true end
+	local legacyOwner = self:FindSettingsRow(_G.UIDROPDOWNMENU_OPEN_MENU)
+	if legacyOwner and legacyOwner:IsShown() then return true end
+	if self:IsSettingsRowCurrent(self.settingsColorOwner) and self:IsOwnedSettingsColorPicker()
+		and _G.ColorPickerFrame:IsShown() then return true end
+	for button, mouse in pairs(self.settingsMouseOwners or {}) do
+		if _G.IsMouseButtonDown and _G.IsMouseButtonDown(button) then
+			if not mouse.discard and self:IsSettingsRowCurrent(mouse) and mouse.row:IsShown() then
+				return true
+			end
+		elseif not mouse.discard or not self.settingsMouseCleanupScheduled then
+			self.settingsMouseOwners[button] = nil
 		end
 	end
-	return _G.UIDROPDOWNMENU_OPEN_MENU ~= nil
+	local focus = _G.GetCurrentKeyBoardFocus and _G.GetCurrentKeyBoardFocus()
+	local row = self:FindSettingsRow(focus)
+	if row and focus._eqolSettingsFocusToken and not self:IsSettingsRowCurrent(focus._eqolSettingsFocusToken) then
+		self:CloseSettingsInteractions(false, row)
+		return false
+	end
+	return row and row:IsShown() or false
 end
 
 local function mergeRefreshSettingValueTargets(existing, incoming)
@@ -5465,7 +5732,9 @@ function Internal:_scheduleSettingsRefresh(delay)
 	end
 	if not (C_Timer and C_Timer.After) then
 		self._refreshRunnerScheduled = false
-		self:_runDeferredSettingsRefresh()
+		if not self:IsSettingsInteractionActive() then
+			self:_runDeferredSettingsRefresh()
+		end
 		return
 	end
 	self._refreshRunner = self._refreshRunner
@@ -5477,7 +5746,7 @@ function Internal:_scheduleSettingsRefresh(delay)
 end
 
 function Internal:_runDeferredSettingsRefresh()
-	if hasOpenDropdownMenu() then
+	if self:IsSettingsInteractionActive() then
 		self:_scheduleSettingsRefresh(0.05)
 		return
 	end
@@ -5485,17 +5754,29 @@ function Internal:_runDeferredSettingsRefresh()
 	local refreshLayout = self._refreshQueued == true
 	local refreshValues = self._refreshValuesQueued == true
 	local targets = self._refreshValueTargets
+	local pending = self.pendingDialogSettingsUpdate
 
 	self._refreshQueued = nil
 	self._refreshValuesQueued = nil
 	self._refreshValueTargets = nil
+	self.pendingDialogSettingsUpdate = nil
 
+	if pending and self.dialog == pending.dialog and pending.dialog:IsShown()
+		and pending.dialog.context == pending.previous and pending.generation == lib:GetContextGeneration()
+	then
+		pending.dialog:Update(pending.context)
+	end
 	if refreshLayout then
 		self:RefreshSettings(true)
 	end
 	if refreshValues then
 		self:RefreshSettingValues(targets, true)
 	end
+end
+
+function Internal:RequestDialogSettingsUpdate(dialog, context)
+	self.pendingDialogSettingsUpdate = { dialog = dialog, context = context, previous = dialog.context, generation = lib:GetContextGeneration() }
+	self:_scheduleSettingsRefresh(0)
 end
 
 function Internal:RequestRefreshSettings()
@@ -5510,7 +5791,7 @@ function Internal:RequestRefreshSettingValues(targetSettings)
 end
 
 function Internal:RefreshSettings(fromDeferred)
-	if not fromDeferred and hasOpenDropdownMenu() then
+	if not fromDeferred and self:IsSettingsInteractionActive() then
 		self:RequestRefreshSettings()
 		return
 	end
@@ -5578,7 +5859,7 @@ function Internal:RefreshSettings(fromDeferred)
 end
 
 function Internal:RefreshSettingValues(targetSettings, fromDeferred)
-	if not fromDeferred and hasOpenDropdownMenu() then
+	if not fromDeferred and self:IsSettingsInteractionActive() then
 		self:RequestRefreshSettingValues(targetSettings)
 		return
 	end
