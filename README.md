@@ -6,7 +6,7 @@ Full docs live at: https://github.com/R41z0r/LibEQOL/wiki
 
 ## Requirements
 
-- Retail WoW 10.0+ (uses Edit Mode APIs)
+- WoW Retail or WoW Forever (uses Blizzard Edit Mode and Settings APIs)
 - LibStub (bundled by most addon frameworks)
 
 ## Install / embed

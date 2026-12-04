@@ -9,7 +9,7 @@ Quality-of-life toolkit for WoW addons. Ships the Edit Mode helper sublib `LibEQ
 
 ## Requirements
 
-- Retail WoW 10.0+ (uses Edit Mode APIs)
+- WoW Retail or WoW Forever (uses Blizzard Edit Mode and Settings APIs)
 - LibStub (bundled by most addon frameworks)
 
 ## Install / embed

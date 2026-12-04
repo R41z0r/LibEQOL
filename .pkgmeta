@@ -1,6 +1,7 @@
 package-as: LibEQOL
 
 enable-nolib-creation: no
+enable-toc-creation: yes
 
 ignore:
   - .git

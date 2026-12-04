@@ -1,5 +1,15 @@
 # Changelog
 
+## [25] - 2026-12-04
+
+Fixed:
+
+- EditMode: Account for the Gamepad preset when resolving custom layout names and indices and reporting layout changes.
+
+Updated:
+
+- Standalone packages support WoW Retail 12.1.7 and WoW Forever 1.60.1.
+
 ## [24] - 2026-05-29
 
 Added:
