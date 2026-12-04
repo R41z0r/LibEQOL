@@ -1,5 +1,15 @@
 # Changelog
 
+## [26-beta2] - 2026-12-04
+
+Added:
+
+- Settings Mode: Add an opt-in Canvas layout for categories and subcategories using the existing controls. Canvas categories are skipped by the global Options search, which works around the Discord `IsUserOAuthed()` error for those categories.
+
+Fixed:
+
+- Edit Mode: Initialize the selection template's system on WoW Forever so hovering over and selecting addon frames no longer raises a missing-system error.
+
 ## [26-beta1] - 2026-12-04
 
 Added:
