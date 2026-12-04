@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 23000000
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 24000000
 local LibStub = _G.LibStub
 assert(LibStub, MODULE_MAJOR .. " requires LibStub")
 local C_Timer = _G.C_Timer
@@ -446,12 +446,12 @@ local GetSpecialization = C_SpecializationInfo and C_SpecializationInfo.GetSpeci
 
 -- layout names are lazily resolved and cached to avoid repeated C_EditMode.GetLayouts calls.
 local layoutNames = lib.layoutNames
-	or setmetatable({ _G.LAYOUT_STYLE_MODERN or "Modern", _G.LAYOUT_STYLE_CLASSIC or "Classic" }, {
+	or setmetatable({ _G.LAYOUT_STYLE_MODERN or "Modern", _G.LAYOUT_STYLE_CLASSIC or "Classic", _G.LAYOUT_STYLE_GAMEPAD or "GamePad" }, {
 		__index = function(t, key)
-			if type(key) ~= "number" or key <= 2 then
+			if type(key) ~= "number" or key <= 3 then
 				return rawget(t, key)
 			end
-			local idx = key - 2
+			local idx = key - 3
 			local snapshot = State.layoutSnapshot or Internal.layoutNameSnapshot
 			local cached = snapshot and snapshot[idx]
 			if cached and cached ~= "" then
@@ -486,7 +486,7 @@ local function syncLayoutNameCache(snapshot)
 		end
 	end
 	for idx, name in ipairs(snapshot) do
-		local uiIndex = idx + 2
+		local uiIndex = idx + 3
 		if name and name ~= "" then
 			rawset(layoutNames, uiIndex, name)
 		else
@@ -1907,7 +1907,7 @@ local function recordDeletedLayouts(oldSnapshot, newSnapshot)
 	if not deletedName then
 		return
 	end
-	local uiIndex = deletedIndex + 2
+	local uiIndex = deletedIndex + 3
 	if not State.pendingDeletedLayouts[uiIndex] then
 		State.pendingDeletedLayouts[uiIndex] = deletedName
 	end
@@ -1918,13 +1918,13 @@ local function getCachedLayoutName(layoutIndex)
 	if not layoutIndex then
 		return nil
 	end
-	if layoutIndex > 2 then
+	if layoutIndex > 3 then
 		local pending = State.pendingDeletedLayouts
 		if pending and pending[layoutIndex] then
 			return pending[layoutIndex]
 		end
 		local snapshot = State.layoutSnapshot or Internal.layoutNameSnapshot
-		local cached = snapshot and snapshot[layoutIndex - 2]
+		local cached = snapshot and snapshot[layoutIndex - 3]
 		if cached then
 			return cached
 		end
@@ -1975,7 +1975,7 @@ function Layout:HandleLayoutsChanged(_, layoutInfo)
 		for index, newName in ipairs(newSnapshot) do
 			local oldName = oldSnapshot[index]
 			if oldName and newName and oldName ~= newName then
-				local uiIndex = index + 2
+				local uiIndex = index + 3
 				for _, callback in next, lib.eventHandlersLayoutRenamed do
 					securecallfunction(callback, oldName, newName, uiIndex)
 				end
@@ -2023,7 +2023,7 @@ function Layout:HandleLayoutAdded(addedLayoutIndex, activateNewLayout, isLayoutI
 	local layoutName
 	if C_EditMode_GetLayouts then
 		local info = C_EditMode_GetLayouts()
-		local entry = info and info.layouts and info.layouts[addedLayoutIndex - 2]
+		local entry = info and info.layouts and info.layouts[addedLayoutIndex - 3]
 		if entry and entry.layoutType then
 			layoutType = entry.layoutType
 		end
@@ -2038,7 +2038,7 @@ function Layout:HandleLayoutAdded(addedLayoutIndex, activateNewLayout, isLayoutI
 	if C_EditMode_GetLayouts and C_EditMode_ConvertLayoutInfoToString then
 		local layoutInfo = C_EditMode_GetLayouts()
 		if layoutInfo and layoutInfo.layouts then
-			local customIndex = addedLayoutIndex - 2
+			local customIndex = addedLayoutIndex - 3
 			local newLayout = layoutInfo.layouts[customIndex]
 			if newLayout then
 				local newString = C_EditMode_ConvertLayoutInfoToString(newLayout)
@@ -2049,7 +2049,7 @@ function Layout:HandleLayoutAdded(addedLayoutIndex, activateNewLayout, isLayoutI
 						if idx ~= customIndex then
 							local str = C_EditMode_ConvertLayoutInfoToString(info)
 							if str == newString or (newName and info.layoutName == newName) then
-								table.insert(dupes, idx + 2) -- convert to UI indices
+								table.insert(dupes, idx + 3) -- convert to UI indices
 							end
 						end
 					end
@@ -5268,12 +5268,14 @@ function lib:GetLayouts()
 	local customLayouts = layoutInfo and layoutInfo.layouts
 	local modernType = Enum and Enum.EditModeLayoutType and Enum.EditModeLayoutType.Modern
 	local classicType = Enum and Enum.EditModeLayoutType and Enum.EditModeLayoutType.Classic
+	local gamepadType = Enum and Enum.EditModeLayoutType and Enum.EditModeLayoutType.GamePad
 	local activeLayout = layoutInfo and layoutInfo.activeLayout
 	local results = {}
 	results[1] = { index = 1, name = layoutNames[1], layoutType = modernType, isActive = activeLayout == 1 and 1 or 0 }
 	results[2] = { index = 2, name = layoutNames[2], layoutType = classicType, isActive = activeLayout == 2 and 1 or 0 }
+	results[3] = { index = 3, name = layoutNames[3], layoutType = gamepadType, isActive = activeLayout == 3 and 1 or 0 }
 	for i, name in ipairs(State.layoutSnapshot or {}) do
-		local uiIndex = i + 2
+		local uiIndex = i + 3
 		local entry = customLayouts and customLayouts[i]
 		results[#results + 1] = {
 			index = uiIndex,
