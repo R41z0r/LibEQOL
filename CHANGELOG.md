@@ -1,6 +1,6 @@
 # Changelog
 
-## [26] - Unreleased
+## [26-beta1] - 2026-12-04
 
 Added:
 
