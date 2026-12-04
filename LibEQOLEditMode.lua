@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000000
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000002
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -6224,15 +6224,14 @@ function lib:AddFrame(frame, callback, default)
 			State.dragPredicates[frame] = (default.allowDrag ~= nil) and default.allowDrag or default.dragEnabled
 		end
 	end
-	if select(4, GetBuildInfo()) >= 110200 then
-		selection.systemBaseName = frame.editModeName or frame:GetName()
-		selection.system = {}
-		selection.system.GetSystemName = function()
-			if selection.labelHidden then
-				return ""
-			end
-			return selection.systemBaseName
-		end
+	if selection.SetSystem then
+		-- Forever uses the modern selection template with a lower interface number.
+		selection.systemBaseName = frame.editModeName or frame:GetName() or ""
+		selection:SetSystem({
+			GetSystemName = function()
+				return selection.labelHidden and "" or selection.systemBaseName
+			end,
+		})
 	else
 		selection.Label:SetText(frame.editModeName or frame:GetName())
 	end
