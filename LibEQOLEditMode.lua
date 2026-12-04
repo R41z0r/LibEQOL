@@ -2707,7 +2707,6 @@ local function buildMultiDropdown()
 		self.setting = data
 		self.ignoreInLayout = nil
 		self.summaryAnchored = nil
-		self.summaryMeasure = nil
 		self.hideSummary = data.hideSummary or data.noSummary or data.summary == false
 		local selectionParent = selection and selection.parent
 
@@ -2767,8 +2766,8 @@ local function buildMultiDropdown()
 		end
 		self.fixedHeight = targetHeight
 		self:SetHeight(targetHeight)
-		if self.hideSummary and self.Summary then
-			self.Summary:Hide()
+		if self.Summary then
+			self.Summary:SetShown(not self.hideSummary)
 		end
 
 		self.Dropdown:SetupMenu(function(_, rootDescription)
@@ -2996,7 +2995,6 @@ local function buildMultiDropdown()
 		frame:Hide()
 		frame.layoutIndex = nil
 		frame.summaryAnchored = nil
-		frame.summaryMeasure = nil
 	end
 end
 
@@ -4074,6 +4072,156 @@ function Internal:WithSettingsReadScope(callback, ...)
 	return finish(pcall(callback, ...))
 end
 
+function Internal:IsSettingShown(data)
+	return evaluateVisibility(data, lib.activeLayoutName)
+end
+
+function Internal:LayoutSettingsRow(row, data, width)
+	width = math.max(1, width)
+	local kind, types = data.kind, lib.SettingType
+	local label = row.Label
+	if not label or kind == types.Divider or kind == types.Collapsible then return end
+	local rightInset, gap = 2, 8
+	local labelWidth = math.min(180, math.max(100, math.floor((width - gap) * 0.39)))
+	if data.labelWidth then labelWidth = math.max(1, math.min(tonumber(data.labelWidth) or labelWidth, width - 108)) end
+	local controlX = labelWidth + gap
+	local controlWidth = math.max(80, width - controlX - rightInset)
+	local function labelAt(left, available)
+		label:ClearAllPoints()
+		label:SetPoint("LEFT", row, "LEFT", left, 0)
+		label:SetWidth(math.max(1, available))
+		label:SetHeight(0)
+		label:SetWordWrap(true)
+	end
+	local function rightAlign(control)
+		control:ClearAllPoints()
+		control:SetPoint("RIGHT", row, "RIGHT", -rightInset, 0)
+	end
+	if kind == types.Checkbox then
+		labelAt(32, width - 32 - rightInset)
+	elseif kind == types.Color then
+		rightAlign(row.Button)
+		labelAt(0, width - row.Button:GetWidth() - gap - rightInset)
+	elseif kind == types.CheckboxColor then
+		rightAlign(row.Button)
+		labelAt(29, width - 29 - row.Button:GetWidth() - gap - rightInset)
+	elseif kind == types.Slider then
+		labelAt(0, labelWidth)
+		local value = data.allowInput and row.Input or row.Slider.RightText
+		local valueWidth = math.min(64, math.max(38, value and value.GetStringWidth and value:GetStringWidth() + 10 or 38))
+		row.Slider:ClearAllPoints()
+		row.Slider:SetPoint("LEFT", row, "LEFT", controlX, 0)
+		row.Slider:SetWidth(math.max(40, controlWidth - valueWidth - 6))
+		if row.Input then rightAlign(row.Input); row.Input:SetWidth(valueWidth) end
+		if row.Slider.RightText then rightAlign(row.Slider.RightText); row.Slider.RightText:SetWidth(valueWidth); row.Slider.RightText:SetJustifyH("RIGHT") end
+	elseif kind == types.Dropdown or kind == types.SoundDropdown or kind == types.MultiDropdown or kind == types.DropdownColor then
+		labelAt(0, labelWidth)
+		if kind == types.DropdownColor then
+			rightAlign(row.Button)
+			controlWidth = math.max(1, controlWidth - row.Button:GetWidth() - 4)
+		end
+		if row.Control then
+			row.Control:ClearAllPoints()
+			row.Control:SetPoint("LEFT", row, "LEFT", controlX, 0)
+			row.Control:SetSize(controlWidth, 30)
+		end
+		for _, dropdown in pairs({ row.Control and row.Control.Dropdown, row.OldDropdown }) do
+			dropdown:ClearAllPoints()
+			dropdown:SetPoint("LEFT", row, "LEFT", controlX, 0)
+			dropdown:SetWidth(controlWidth)
+		end
+		if row.RefreshSummary then row.summaryAnchored = nil; row:RefreshSummary() end
+	elseif kind == types.Input then
+		labelAt(0, labelWidth)
+		rightAlign(row.Input)
+		row.Input:SetWidth(controlWidth)
+	end
+	row._navigationBaseHeight = row._navigationBaseHeight or row:GetHeight()
+	local height = math.max(row._navigationBaseHeight, label:GetStringHeight() + 4)
+	row.fixedHeight = height
+	row:SetHeight(height)
+end
+
+function Internal.CreateSettingsView(_, parent)
+	local view = { parent = parent, pools = {}, rows = {} }
+	function view:Release()
+		for _, pool in pairs(self.pools) do
+			pool:ReleaseAll()
+		end
+		self.rows = {}
+	end
+	function view:IsSettingShown(data) return evaluateVisibility(data, lib.activeLayoutName) end
+	local function render(self, settings, selection)
+		self:Release()
+		local layoutName, layoutIndex = lib.activeLayoutName, lib:GetActiveLayoutIndex()
+		local offset, pendingDivider = 0, nil
+		local function append(data)
+			local maker = builders[data.kind]
+			if not maker or data.kind == lib.SettingType.Collapsible or data.kind == "button" then return end
+			local pool = self.pools[data.kind]
+			if not pool then
+				local creator, resetter = maker()
+				pool = CreateUnsecuredObjectPool(function(...)
+					local row = Internal:InitializeSettingsRow(creator(...))
+					row._settingsViewDefaultHeight = row:GetHeight()
+					row._settingsViewDefaultFixedHeight = row.fixedHeight
+					return row
+				end, function(owner, row, ...)
+					Internal:RetireSettingsRow(row)
+					resetter(owner, row, ...)
+					row:ClearAllPoints()
+					row.setting, row.selection = nil, nil
+				end)
+				self.pools[data.kind] = pool
+			end
+			local row = pool:Acquire()
+			row:SetParent(self.parent)
+			row.fixedWidth = self.parent:GetWidth()
+			ApplySettingsRowWidth(row, self.parent)
+			row.fixedHeight = row._settingsViewDefaultFixedHeight
+			row:SetHeight(row.fixedHeight or row._settingsViewDefaultHeight)
+			row:Setup(data, selection)
+			row._navigationBaseHeight = row.fixedHeight or row:GetHeight()
+			row.setting = data
+			if row.SetEnabled then
+				local enabled = true
+				if data.isEnabled then
+					local ok, result = pcall(data.isEnabled, layoutName, layoutIndex)
+					enabled = ok and result ~= false
+				elseif data.disabled then
+					local ok, result = pcall(data.disabled, layoutName, layoutIndex)
+					enabled = not (ok and result == true)
+				end
+				row:SetEnabled(enabled)
+			end
+			Internal:LayoutSettingsRow(row, data, row.fixedWidth)
+			row:ClearAllPoints()
+			row:SetPoint("TOPLEFT", self.parent, "TOPLEFT", 0, -offset)
+			row:Show()
+			if row.Layout then row:Layout() end
+			row._settingsViewOffset = offset
+			self.rows[data] = row
+			offset = offset + row:GetHeight() + getFrameSettingsSpacing(selection and selection.parent)
+		end
+		for _, data in ipairs(settings) do
+			local visible = evaluateVisibility(data, layoutName, layoutIndex)
+			if data.kind == lib.SettingType.Divider then
+				pendingDivider = visible and data or nil
+			elseif visible then
+				if pendingDivider then
+					if offset > 0 or (pendingDivider.name and pendingDivider.name ~= "") then append(pendingDivider) end
+					pendingDivider = nil
+				end
+				append(data)
+			end
+		end
+		self.parent:SetHeight(math.max(1, offset))
+		return self.rows
+	end
+	function view:Render(settings, selection) return Internal:WithSettingsReadScope(render, self, settings, selection) end
+	return view
+end
+
 -- Dialog ---------------------------------------------------------------------------
 local Dialog = {}
 
@@ -4156,6 +4304,10 @@ function getDialogSettings(dialog)
 	end
 	local frame = getDialogFrame(dialog)
 	if frame then
+		if dialog.checkedFrameSettings then
+			local registered = State.settingSheets[frame]
+			return registered, registered and #registered or 0
+		end
 		return Internal:GetFrameSettings(frame)
 	end
 	return nil, 0
@@ -4452,8 +4604,21 @@ function Dialog:Update(selection)
 	if not context then
 		return
 	end
-	local changingContext = self.context and (getDialogFrame(self) ~= context.frame or self.mode ~= context.mode)
-	if not changingContext and self.context and self:IsShown() and Internal:IsSettingsInteractionActive() then
+	local checkedFrameSettings = context.mode == "edit" and Internal.CreateSettingsNavigation
+		and type(context.settings) ~= "table"
+	if checkedFrameSettings then
+		Internal:EnsureFrameSettings(context.frame)
+	end
+	local options = context.settingsNavigation
+	if options == nil and context.mode == "edit" then
+		options = Internal.navigationOptions and Internal.navigationOptions[context.frame]
+	end
+	local useNavigation = options and Internal.CreateSettingsNavigation
+	local previous = self.navigationActive and self.Navigation
+	local changingContext = self.context and (getDialogFrame(self) ~= context.frame or self.mode ~= context.mode
+		or ((not not previous) ~= (not not useNavigation))
+		or (previous and options and (previous.scopeKey ~= (options.scopeKey or context.mode) or previous.stateKey ~= options.stateKey)))
+	if not changingContext and self.context and not useNavigation and self:IsShown() and Internal:IsSettingsInteractionActive() then
 		Internal:RequestDialogSettingsUpdate(self, context)
 		return
 	end
@@ -4462,11 +4627,35 @@ function Dialog:Update(selection)
 		Internal:CloseSettingsInteractions(true)
 	end
 	self.context = context
+	self.checkedFrameSettings = checkedFrameSettings
 	self.mode = context.mode
 	self.selection = context.selection
 	local frame = getDialogFrame(self)
 	self.Title:SetText(getDialogTitle(self))
 	self:ApplyLayoutOverrides()
+	if useNavigation then
+		self.Navigation = self.Navigation or Internal:CreateSettingsNavigation(self)
+		if not previous then
+			self.legacyWidth = self.legacyWidth or self:GetWidth()
+			Pools:ReleaseAll()
+		end
+		self.navigationActive = true
+		self.SettingsScroll:Hide()
+		self.Buttons:Hide()
+		self.Navigation:Activate(frame, options, getDialogTitle(self))
+	elseif self.legacyWidth then
+		if previous then
+			previous:Deactivate()
+		end
+		self.navigationActive = nil
+		self:SetWidth(self.legacyWidth)
+		self.legacyWidth = nil
+		self.SettingsScroll:Show()
+		self.Title:ClearAllPoints()
+		self.Title:SetPoint("TOP", 0, -15)
+		self.Title:SetWidth(0)
+		self.Title:SetJustifyH("CENTER")
+	end
 	local allowOverlayToggle = self.mode == "edit" and State.overlayToggleFlags[frame] == true
 	if self.HideLabelButton then
 		if allowOverlayToggle then
@@ -4480,16 +4669,19 @@ function Dialog:Update(selection)
 			end
 		end
 	end
-	self:UpdateSettings()
-	self:UpdateButtons()
-	FixScrollBarInside(self.SettingsScroll)
-	UpdateScrollChildWidth(self)
+	if not self.navigationActive then
+		self:UpdateSettings()
+		self:UpdateButtons()
+		FixScrollBarInside(self.SettingsScroll)
+		UpdateScrollChildWidth(self)
+	end
 	local appliedPositionOverride = applyDialogPositionOverride(self)
 	if not self:IsShown() and not appliedPositionOverride then
 		applyDialogPosition(self)
 	end
 	self:Show()
 	self:Layout()
+	self.checkedFrameSettings = nil
 end
 
 local function updateDialogSettings(self)
@@ -4561,10 +4753,17 @@ local function updateDialogSettings(self)
 end
 
 function Dialog:UpdateSettings()
+	if self.navigationActive then
+		return self.Navigation:Queue()
+	end
 	return Internal:WithSettingsReadScope(updateDialogSettings, self)
 end
 
 function Dialog:UpdateButtons()
+	if self.navigationActive then
+		return self.Navigation:Queue()
+	end
+	self.Buttons:Show()
 	local buttonPool = Pools:Get("button")
 	if buttonPool then
 		buttonPool:ReleaseAll()
@@ -4639,6 +4838,35 @@ function Dialog:UpdateButtons()
 	applyDialogButtonWidths(self)
 end
 
+function Dialog:GetNavigationSettings()
+	return getDialogSettings(self)
+end
+
+function Dialog:GetNavigationButtons()
+	local registered = getDialogButtons(self)
+	local buttons = {}
+	for _, data in ipairs(registered or {}) do
+		buttons[#buttons + 1] = data
+	end
+	local _, count = getDialogSettings(self)
+	if count > 0 and getDialogShowSettingsReset(self) then
+		buttons[#buttons + 1] = { text = RESET_TO_DEFAULT, click = function()
+			if self.Navigation.ConfirmFrameReset then
+				self.Navigation:ConfirmFrameReset()
+			else
+				self:ResetSettings()
+			end
+		end }
+	end
+	if getDialogShowReset(self) then
+		buttons[#buttons + 1] = { text = HUD_EDIT_MODE_RESET_POSITION, click = function()
+			self:ResetPosition()
+			self:UpdateButtons()
+		end }
+	end
+	return buttons
+end
+
 function Dialog:ResetSettings()
 	local settings, num = getDialogSettings(self)
 	if num > 0 then
@@ -4672,7 +4900,7 @@ function Dialog:ResetSettings()
 				end
 			end
 		end
-		self:Update(self.selection)
+		self:Update(self.context or self.selection)
 	end
 end
 
@@ -4894,6 +5122,9 @@ function Internal.CreateDialog()
 	if not dialog._eqolOriginalLayout then
 		dialog._eqolOriginalLayout = dialog.Layout
 		dialog.Layout = function(self, ...)
+			if self.navigationActive then
+				return
+			end
 			self:ApplySettingsScrollLimit()
 			applyDialogButtonWidths(self)
 			return self:_eqolOriginalLayout(...)
@@ -4903,6 +5134,10 @@ function Internal.CreateDialog()
 	dialog:HookScript("OnHide", function(self)
 		Internal.pendingDialogSettingsUpdate = nil
 		Internal:CloseSettingsInteractions(true)
+		if self.navigationActive then
+			self.Navigation:Deactivate()
+			self.navigationActive = nil
+		end
 		if self.mode == "standalone" then
 			local context = self.context
 			self.context = nil
@@ -5171,6 +5406,68 @@ local function selectSelection(selection)
 			Internal.dialog:Update(selection)
 		end
 	end
+end
+
+function Internal:FocusSettingGroup(frame, groupId)
+	if not (frame and groupId) then
+		return false
+	end
+	local dialog = self.dialog
+	local current = dialog and dialog:IsShown() and getDialogFrame(dialog) == frame
+	if current and dialog.navigationActive then
+		return dialog.Navigation.FocusGroup and dialog.Navigation:FocusGroup(groupId) or false
+	end
+	self:EnsureFrameSettings(frame)
+	if not current and self.CreateSettingsNavigation and self.navigationOptions and self.navigationOptions[frame] then
+		self.pendingNavigationFocus = self.pendingNavigationFocus or setmetatable({}, { __mode = "k" })
+		self.pendingNavigationFocus[frame] = groupId
+		return true
+	end
+	local settings
+	if current then
+		settings = getDialogSettings(dialog)
+	else
+		settings = self:GetFrameSettings(frame)
+	end
+	local found
+	for _, data in ipairs(settings or {}) do
+		if data.kind == lib.SettingType.Collapsible and (data.id or data.name) == groupId then
+			found = true
+			break
+		end
+	end
+	if not found then
+		return false
+	end
+	for _, data in ipairs(settings) do
+		if data.kind == lib.SettingType.Collapsible then
+			local id = data.id or data.name
+			if id then
+				local collapsed = id ~= groupId
+				if data.setCollapsed then
+					data.setCollapsed(lib.activeLayoutName, collapsed, lib:GetActiveLayoutIndex())
+				else
+					Collapse:Set(frame, id, collapsed)
+				end
+			end
+		end
+	end
+	if current then
+		dialog:Update(dialog.context)
+	end
+	return true
+end
+
+function lib:OpenFrameSettings(frame, groupId)
+	local selection = frame and State.selectionRegistry[frame]
+	if not (lib.isEditing and selection and not isInCombat()) then
+		return false
+	end
+	if groupId then
+		Internal:FocusSettingGroup(frame, groupId)
+	end
+	selectSelection(selection)
+	return Internal.dialog and Internal.dialog:IsShown() and getDialogFrame(Internal.dialog) == frame or false
 end
 
 local function showOverlapMenu(hits, cursorX, cursorY, primary)
@@ -5526,6 +5823,37 @@ function lib:AddFrameSettings(frame, settings)
 	State.settingSheets[frame] = settings
 end
 
+function lib:SetSettingsNavigationFactory(factory)
+	assert(factory == nil or type(factory) == "function", "navigation factory must be a function")
+	local dialog = Internal.dialog
+	if dialog and dialog.Navigation then
+		if dialog.navigationActive then
+			dialog.Navigation:Deactivate()
+		end
+		dialog.Navigation = nil
+		dialog.navigationActive = nil
+	end
+	Internal.CreateSettingsNavigation = factory and function(_, window)
+		return factory(window)
+	end
+	if dialog and dialog:IsShown() then
+		dialog:Update(dialog.context)
+	end
+end
+
+function lib:SetFrameSettingsNavigation(frame, options)
+	assert(frame, "frame is required")
+	assert(options == nil or options == false or type(options) == "table", "navigation options must be a table")
+	Internal.navigationOptions = Internal.navigationOptions or setmetatable({}, { __mode = "k" })
+	Internal.navigationOptions[frame] = options or nil
+	local dialog = Internal.dialog
+	if not (Internal.loadingFrameSettings and Internal.loadingFrameSettings[frame])
+		and dialog and dialog.mode == "edit" and dialog:IsShown() and getDialogFrame(dialog) == frame
+	then
+		dialog:Update(dialog.context)
+	end
+end
+
 function lib:AddFrameSettingsButton(frame, data)
 	if not State.buttonSpecs[frame] then
 		State.buttonSpecs[frame] = {}
@@ -5541,11 +5869,14 @@ function lib:ShowStandaloneSettingsDialog(frame, options)
 	end
 
 	options = options or {}
+	local navigation = options.settingsNavigation
+	assert(navigation == nil or navigation == false or type(navigation) == "table", "navigation options must be a table")
 	local context = normalizeDialogContext({
 		mode = "standalone",
 		frame = frame,
 		title = options.title,
 		settings = options.settings,
+		settingsNavigation = options.settingsNavigation,
 		buttons = options.buttons,
 		defaultPosition = options.defaultPosition,
 		showReset = options.showReset,
@@ -5696,6 +6027,9 @@ function lib:SetFrameSettingsResetVisible(frame, showReset)
 	State.settingsResetToggles[frame] = not not showReset
 	if Internal.dialog and getDialogFrame(Internal.dialog) == frame then
 		local dialog = Internal.dialog
+		if dialog.navigationActive then
+			return dialog.Navigation:Queue()
+		end
 		dialog.Settings.ResetButton:SetShown(getDialogShowSettingsReset(dialog) == true)
 		dialog:Layout()
 	end
@@ -5823,12 +6157,15 @@ end
 function Internal:EnsureFrameSettings(frame)
 	local loaders = self.frameSettingsLoaders
 	local loader = loaders and loaders[frame]
-	if not loader or State.settingSheets[frame] ~= nil then
+	self.loadingFrameSettings = self.loadingFrameSettings or {}
+	if not loader or State.settingSheets[frame] ~= nil or self.loadingFrameSettings[frame] then
 		return
 	end
 	-- Remove the loader before invoking it so a nested lookup cannot run it a second time.
 	loaders[frame] = nil
+	self.loadingFrameSettings[frame] = true
 	local ok, err = pcall(loader)
+	self.loadingFrameSettings[frame] = nil
 	if not ok then
 		if State.selectionRegistry[frame] and State.settingSheets[frame] == nil and not loaders[frame] then
 			loaders[frame] = loader
@@ -5977,6 +6314,9 @@ local function refreshDialogSettings()
 	if not (Internal.dialog and Internal.dialog:IsShown()) then
 		return
 	end
+	if Internal.dialog.navigationActive then
+		return Internal.dialog.Navigation:Queue()
+	end
 	local parent = Internal.dialog.Settings
 	if not parent then
 		return
@@ -6048,6 +6388,9 @@ end
 local function refreshDialogSettingValues(targetSettings)
 	if not (Internal.dialog and Internal.dialog:IsShown()) then
 		return
+	end
+	if Internal.dialog.navigationActive then
+		return Internal.dialog.Navigation:Queue()
 	end
 	local parent = Internal.dialog.Settings
 	if not parent then
