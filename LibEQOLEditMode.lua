@@ -3784,6 +3784,7 @@ local function buildDivider()
 end
 
 local getDialogFrame
+local getDialogSettings
 
 local function buildCollapsible()
 	return function()
@@ -3857,7 +3858,13 @@ local function buildCollapsible()
 					Collapse:Set(selectionParent, data.id or data.name, newState)
 				end
 				if State.collapseExclusiveFlags[selectionParent] and newState == false then
-					local settings = Internal:GetFrameSettings(selectionParent)
+					local dialog = Internal.dialog
+					local settings
+					if dialog and getDialogFrame(dialog) == selectionParent then
+						settings = getDialogSettings(dialog)
+					else
+						settings = Internal:GetFrameSettings(selectionParent)
+					end
 					if settings then
 						for _, other in ipairs(settings) do
 							if other ~= data and other.kind == lib.SettingType.Collapsible then
@@ -4001,7 +4008,7 @@ local function getDialogTitle(dialog)
 	return frame.editModeName or (frame.GetName and frame:GetName()) or ""
 end
 
-local function getDialogSettings(dialog)
+function getDialogSettings(dialog)
 	if not dialog then
 		return nil, 0
 	end
@@ -5358,10 +5365,23 @@ function lib:AddFrame(frame, callback, default)
 	updateManagerEyeButton()
 end
 
+function lib:SetFrameSettingsLoader(frame, loader)
+	assert(frame, "frame is required")
+	assert(loader == nil or type(loader) == "function", "loader must be a function")
+	if loader then
+		Internal.frameSettingsLoaders = Internal.frameSettingsLoaders or setmetatable({}, { __mode = "k" })
+	end
+	local loaders = Internal.frameSettingsLoaders
+	if loaders then
+		loaders[frame] = loader
+	end
+end
+
 function lib:AddFrameSettings(frame, settings)
 	if not State.selectionRegistry[frame] then
 		error("frame must be registered")
 	end
+	self:SetFrameSettingsLoader(frame, nil)
 	State.settingSheets[frame] = settings
 end
 
@@ -5405,6 +5425,10 @@ function lib:ShowStandaloneSettingsDialog(frame, options)
 	local hasReset = options.showReset == true
 	if options.showReset ~= false and not hasReset then
 		hasReset = options.defaultPosition ~= nil or lib:GetFrameDefaultPosition(frame) ~= nil
+	end
+	if not hasSettings and not hasButtons and not hasReset and type(context.settings) ~= "table" then
+		Internal:EnsureFrameSettings(frame)
+		hasSettings = State.settingSheets[frame] ~= nil
 	end
 	if not hasSettings and not hasButtons and not hasReset then
 		return nil, "no settings, buttons, or reset position were provided for this frame"
@@ -5655,7 +5679,25 @@ function Internal:TriggerCallback(frame, ...)
 	end
 end
 
+function Internal:EnsureFrameSettings(frame)
+	local loaders = self.frameSettingsLoaders
+	local loader = loaders and loaders[frame]
+	if not loader or State.settingSheets[frame] ~= nil then
+		return
+	end
+	-- Remove the loader before invoking it so a nested lookup cannot run it a second time.
+	loaders[frame] = nil
+	local ok, err = pcall(loader)
+	if not ok then
+		if State.selectionRegistry[frame] and State.settingSheets[frame] == nil and not loaders[frame] then
+			loaders[frame] = loader
+		end
+		_G.geterrorhandler()(err)
+	end
+end
+
 function Internal:GetFrameSettings(frame)
+	self:EnsureFrameSettings(frame)
 	if State.settingSheets[frame] then
 		return State.settingSheets[frame], #State.settingSheets[frame]
 	else
