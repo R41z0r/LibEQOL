@@ -1,4 +1,4 @@
-local MODULE_MAJOR, MINOR = "LibEQOLSettingsMode-1.0", 25000000
+local MODULE_MAJOR, MINOR = "LibEQOLSettingsMode-1.0", 25001000
 local LibStub = _G.LibStub
 assert(LibStub, MODULE_MAJOR .. " requires LibStub")
 
@@ -158,6 +158,7 @@ local State = {
 	categoryCacheByName = {},
 	categoryTags = {},
 	categoryPrefixes = {},
+	canvasCategories = {},
 	settingPrefixes = {},
 }
 
@@ -397,20 +398,79 @@ local function makeCategoryResult(category)
 	return { name = name, id = id }
 end
 
-local function registerCategory(name, parent, sort, newTagID, prefixOverride)
+local function registerCanvasCategory(name, parent)
+	local canvas = CreateFrame("Frame", nil, UIParent)
+	canvas:Hide()
+	local category, registeredLayout
+	if parent then
+		category, registeredLayout = Settings.RegisterCanvasLayoutSubcategory(parent, canvas, name)
+	else
+		category, registeredLayout = Settings.RegisterCanvasLayoutCategory(canvas, name)
+	end
+
+	local layout = _G.CreateVerticalLayout()
+	-- Native control helpers still register their rows on the category's assigned layout.
+	-- Keep the rows in a separate layout so Blizzard's global search skips this category.
+	function registeredLayout:AddInitializer(initializer)
+		return layout:AddInitializer(initializer)
+	end
+
+	function canvas:OnRefresh()
+		local nativeList = SettingsPanel:GetSettingsList()
+		if not self.list then
+			local list = CreateFrame("Frame", nil, self, "SettingsListTemplate")
+			list:SetAllPoints(self)
+			list.Header.DefaultsButton.Text:SetText(_G.SETTINGS_DEFAULTS)
+			list.Header.DefaultsButton:SetScript("OnClick", nativeList.Header.DefaultsButton:GetScript("OnClick"))
+			list.ScrollBox:SetScript("OnMouseWheel", nativeList.ScrollBox:GetScript("OnMouseWheel"))
+			self.list = list
+		end
+		local header = self.list.Header
+		local nativeTutorial = nativeList.Header.TutorialButton
+		header.Title:SetText(category:GetName())
+		header.TutorialButton:SetShown(nativeTutorial:IsShown())
+		header.TutorialButton.Ring:Hide()
+		header.TutorialButton:SetScript("OnEnter", nativeTutorial:GetScript("OnEnter"))
+		header.TutorialButton:SetScript("OnLeave", nativeTutorial:GetScript("OnLeave"))
+		header.TutorialButton:SetScript("OnClick", nativeTutorial:GetScript("OnClick"))
+		self.list:Display(layout:GetInitializers())
+	end
+
+	State.canvasCategories[category] = { frame = canvas, layout = layout, registeredLayout = registeredLayout }
+	if not State.canvasRepairHooked then
+		State.canvasRepairHooked = true
+		hooksecurefunc(SettingsPanel, "RepairDisplay", function(panel)
+			local current = State.canvasCategories[panel:GetCurrentCategory()]
+			if not current or current.repairPending or not current.frame.list or panel:GetCurrentLayout() ~= current.registeredLayout then
+				return
+			end
+			current.repairPending = true
+			_G.C_Timer.After(0, function()
+				if current.frame:IsVisible() and panel:GetCurrentLayout() == current.registeredLayout then
+					securecallfunction(current.frame.list.RepairDisplay, current.frame.list, current.layout)
+				end
+				current.repairPending = nil
+			end)
+		end)
+	end
+	return category, layout
+end
+
+local function registerCategory(name, parent, sort, newTagID, prefixOverride, options)
 	local categoryPrefix = prefixOverride or (State.prefixSet and State.prefix) or nil
 	newTagID = prefixTag(newTagID, categoryPrefix)
-	if parent == nil then
-		local cat, layout = Settings.RegisterVerticalLayoutCategory(name)
-		Settings.RegisterAddOnCategory(cat)
-		cat:SetShouldSortAlphabetically(sort ~= false)
-		cat._LibEQOLNewTagID = newTagID
-		State.categoryTags[cat:GetID()] = newTagID
-		State.categoryPrefixes[cat:GetID()] = categoryPrefix
-		cacheCategory(cat, name)
-		return cat, layout
+	local useCanvas = options and options.canvas
+	if useCanvas == nil then
+		useCanvas = State.canvasCategories[parent] ~= nil
 	end
-	local cat, layout = Settings.RegisterVerticalLayoutSubcategory(parent, name)
+	local cat, layout
+	if useCanvas then
+		cat, layout = registerCanvasCategory(name, parent)
+	elseif parent then
+		cat, layout = Settings.RegisterVerticalLayoutSubcategory(parent, name)
+	else
+		cat, layout = Settings.RegisterVerticalLayoutCategory(name)
+	end
 	Settings.RegisterAddOnCategory(cat)
 	cat:SetShouldSortAlphabetically(sort ~= false)
 	cat._LibEQOLNewTagID = newTagID
@@ -518,18 +578,18 @@ local function addSearchTags(initializer, searchtags, text)
 	end
 end
 
-function lib:CreateRootCategory(name, sort, newTagID, prefix)
-	local cat, layout = registerCategory(name or State.rootName, nil, sort, newTagID, prefix)
+function lib:CreateRootCategory(name, sort, newTagID, prefix, options)
+	local cat, layout = registerCategory(name or State.rootName, nil, sort, newTagID, prefix, options)
 	State.rootCategory = cat
 	State.rootLayout = layout
 	return cat, layout
 end
 
-function lib:CreateCategory(parent, name, sort, newTagID, prefix)
+function lib:CreateCategory(parent, name, sort, newTagID, prefix, options)
 	if not parent then
 		parent = State.rootCategory or select(1, self:CreateRootCategory(State.rootName))
 	end
-	local cat, layout = registerCategory(name, parent, sort, newTagID, prefix)
+	local cat, layout = registerCategory(name, parent, sort, newTagID, prefix, options)
 	State.categories[name] = cat
 	return cat, layout
 end
