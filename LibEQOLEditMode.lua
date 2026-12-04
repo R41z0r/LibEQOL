@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000003
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000004
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -724,6 +724,52 @@ local function updateLabelVisibility(selection, hidden)
 	end
 end
 
+local function setupSelectionAccent(selection, color)
+	if type(color) ~= "table" then return end
+	local r, g, b = color.r or color[1], color.g or color[2], color.b or color[3]
+	if type(r) ~= "number" or type(g) ~= "number" or type(b) ~= "number" then return end
+
+	local fill = selection:CreateTexture(nil, "BACKGROUND")
+	fill:SetAllPoints()
+	fill:SetColorTexture(r, g, b, 1)
+
+	local edges = {}
+	for _, anchors in ipairs({
+		{ "TOPLEFT", "TOPRIGHT", true },
+		{ "BOTTOMLEFT", "BOTTOMRIGHT", true },
+		{ "TOPLEFT", "BOTTOMLEFT", false },
+		{ "TOPRIGHT", "BOTTOMRIGHT", false },
+	}) do
+		local edge = selection:CreateTexture(nil, "BORDER")
+		edge:SetPoint(anchors[1], selection, anchors[1])
+		edge:SetPoint(anchors[2], selection, anchors[2])
+		if anchors[3] then edge:SetHeight(2) else edge:SetWidth(2) end
+		edges[#edges + 1] = edge
+	end
+
+	local nativeRegions = {
+		"TopLeftCorner", "TopRightCorner", "BottomLeftCorner", "BottomRightCorner",
+		"TopEdge", "BottomEdge", "LeftEdge", "RightEdge", "Center",
+	}
+	local function update()
+		for _, region in ipairs(nativeRegions) do
+			if selection[region] then selection[region]:SetAlpha(0) end
+		end
+		local selected = selection.isSelected
+		local visible = not selection.overlayHidden
+		fill:SetAlpha(visible and (selected and 0.32 or 0.18) or 0)
+		for _, edge in ipairs(edges) do
+			edge:SetColorTexture(selected and 1 or r, selected and 1 or g, selected and 1 or b, 1)
+			edge:SetAlpha(visible and 1 or 0)
+		end
+	end
+
+	selection.UpdateOverlayAccent = update
+	hooksecurefunc(selection, "ShowHighlighted", update)
+	hooksecurefunc(selection, "ShowSelected", update)
+	update()
+end
+
 local function updateOverlayVisibility(selection, hidden)
 	if not selection then
 		return
@@ -745,6 +791,7 @@ local function updateOverlayVisibility(selection, hidden)
 			end
 		end
 	end
+	if selection.UpdateOverlayAccent then selection:UpdateOverlayAccent() end
 end
 
 local function updateSelectionVisuals(selection, hidden)
@@ -3086,10 +3133,41 @@ local function buildMultiDropdown()
 			if data.height then
 				rootDescription:SetScrollMode(data.height)
 			end
+			local groups, sections = {}, {}
 			for _, option in ipairs(resolveOptions(data, lib.activeLayoutName)) do
 				if option.value ~= nil then
+					local menu = rootDescription
+					local groupName = option.group
+					if type(groupName) == "string" and groupName ~= "" then
+						local group = groups[groupName]
+						if not group then
+							group = { menu = rootDescription:CreateButton(groupName), values = {} }
+							groups[groupName] = group
+							local token = Internal:CaptureSettingsRow(self)
+							group.menu:AddInitializer(function(button)
+								if not Internal:IsSettingsRowCurrent(token) then return end
+								local hasSelection
+								for _, value in ipairs(group.values) do
+									if self:IsSelected(value) then
+										hasSelection = true
+										break
+									end
+								end
+								button.fontString:SetTextToFit(groupName .. (hasSelection and " |TInterface\\Buttons\\UI-CheckBox-Check:16:16|t" or ""))
+							end)
+						end
+						group.values[#group.values + 1] = option.value
+						menu = group.menu
+					end
+
+					local section = option.menuSection
+					if section ~= nil then
+						if sections[menu] ~= nil and sections[menu] ~= section then menu:CreateDivider() end
+						sections[menu] = section
+					end
+
 					local label = option.label or option.text or tostring(option.value)
-					rootDescription:CreateCheckbox(label, function()
+					menu:CreateCheckbox(label, function()
 						return self:IsSelected(option.value)
 					end, function()
 						self:ToggleOption(option.value)
@@ -6279,6 +6357,7 @@ function lib:AddFrame(frame, callback, default)
 	else
 		selection.Label:SetText(frame.editModeName or frame:GetName())
 	end
+	if default then setupSelectionAccent(selection, default.overlayColor) end
 
 	State.selectionRegistry[frame] = selection
 	State.frameHandlers[frame] = callback
