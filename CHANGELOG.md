@@ -1,39 +1,26 @@
 # Changelog
 
-## [26-beta3] - 2026-12-04
+## [26] - 2026-12-04
 
 Added:
 
-- Edit Mode: Add an optional `label` to dividers. Labeled dividers show a centered heading with gold lines. Existing unlabeled dividers keep the original style.
-
-## [26-beta2] - 2026-12-04
-
-Added:
-
-- Settings Mode: Add an opt-in Canvas layout for categories and subcategories using the existing controls. Canvas categories are skipped by the global Options search, which works around the Discord `IsUserOAuthed()` error for those categories.
-
-Fixed:
-
-- Edit Mode: Initialize the selection template's system on WoW Forever so hovering over and selecting addon frames no longer raises a missing-system error.
-
-## [26-beta1] - 2026-12-04
-
-Added:
-
-- EditMode: Add a private embedding entry point. Addons can load their bundled implementation without LibStub and access it through their own addon table. The public LibStub entry point remains available.
-- EditMode: Add opt-in settings navigation, independently pooled settings views, and `OpenFrameSettings` for opening a registered frame or focusing a settings group.
-- EditMode: Add opt-in anchor mode controls, configurable manager panels with show/hide-all actions and saved positioning, dropdown sound previews, and inline Action rows.
-- EditMode: Expose context generations and a `context` callback so addons can discard deferred work after layout, specialization, or editor changes.
+- Edit Mode: Add a private embedding entry point alongside the shared LibStub entry point.
+- Edit Mode: Support opt-in navigation adapters, independently pooled settings views, and `OpenFrameSettings` for opening a frame or focusing a settings group.
+- Edit Mode: Add optional anchor mode controls, configurable manager panels with show/hide-all actions and saved positioning, dropdown sound previews, and inline Action rows.
+- Edit Mode: Add centered headings to dividers, submenus and section separators to multi-dropdowns, and per-frame selection overlay colors.
+- Edit Mode: Expose context generations and the `context` callback so addons can discard deferred work after layout, specialization, or editor changes.
+- Settings Mode: Add opt-in Canvas categories that reuse the existing controls. The global Options search skips those categories, which works around the Discord `IsUserOAuthed()` error for them.
 
 Optimized:
 
-- EditMode: Batch manager panel refreshes and avoid rebuilding the panel while it is hidden.
-- EditMode: Load frame settings on first use and provide a per-render read cache for settings callbacks.
+- Edit Mode: Batch manager panel refreshes and skip rebuilds while the panel is hidden.
+- Edit Mode: Load frame settings on first use and cache settings reads within each render.
 
 Fixed:
 
-- EditMode: Scope deferred refreshes to the instance that owns the active control. Ignore stale dropdown, color picker, input, and slider interactions after a row or context changes.
-- EditMode: Skip invalid snapping targets and cancel stale drag sessions on context changes or combat. Clean up protected movement and snap previews when combat ends.
+- Edit Mode: Keep deferred refreshes with the instance that owns the active control. Ignore stale dropdown, color picker, input, and slider interactions after a row or context changes.
+- Edit Mode: Skip invalid snapping targets, cancel stale drag sessions on context changes or combat, and clean up protected movement and snap previews when combat ends.
+- Edit Mode: Initialize the selection template's system on WoW Forever so hovering over and selecting addon frames no longer raises a missing-system error.
 
 ## [25] - 2026-12-04
 
