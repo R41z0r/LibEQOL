@@ -1055,6 +1055,9 @@ local function ensureMagnetismAPI(frame, selection)
 			if self:IsFrameAnchoredToMe(systemFrame) then
 				return nil
 			end
+			if systemFrame.HasValidSelectionRect and not systemFrame:HasValidSelectionRect() then
+				return nil
+			end
 			local myLeft, myRight, myBottom, myTop = self:GetScaledSelectionSides()
 			local otherLeft, otherRight, otherBottom, otherTop = systemFrame:GetScaledSelectionSides()
 			local horizontalEligible = (myTop >= otherBottom)
