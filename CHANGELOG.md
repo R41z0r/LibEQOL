@@ -1,5 +1,11 @@
 # Changelog
 
+## [26-beta3] - 2026-12-04
+
+Added:
+
+- Edit Mode: Add an optional `label` to dividers. Labeled dividers show a centered heading with gold lines. Existing unlabeled dividers keep the original style.
+
 ## [26-beta2] - 2026-12-04
 
 Added:

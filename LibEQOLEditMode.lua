@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000002
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000003
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -4179,16 +4179,58 @@ local function buildDivider()
 		tex:SetAllPoints()
 		tex:SetTexture([[Interface\FriendsFrame\UI-FriendsFrame-OnlineDivider]])
 		frame.Divider = tex
+		function frame:ApplyLayout()
+			local heading = self.Heading
+			if heading and heading:IsShown() then
+				heading:SetWidth(0)
+				heading:SetWidth(math.max(1, math.min(heading:GetStringWidth(), self:GetWidth() - 48)))
+			end
+		end
+
 		function frame:Setup(data, selection)
 			self.setting = data
-			local height = getRowHeightOverride(selection and selection.parent, "divider")
-			if height then
-				self.fixedHeight = height
-				self:SetHeight(height)
-				if self.Divider then
-					self.Divider:SetHeight(height)
+			local hasLabel = type(data.label) == "string" and data.label ~= ""
+			if hasLabel and not self.Heading then
+				local label = self:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+				local font, size, flags = label:GetFont()
+				label:SetFont(font, size + 2, flags)
+				label:SetPoint("CENTER")
+				label:SetJustifyH("CENTER")
+				label:SetWordWrap(false)
+				self.Heading = label
+
+				local faint = _G.CreateColor(1, 0.82, 0, 0.04)
+				local strong = _G.CreateColor(1, 0.82, 0, 0.65)
+				local left = self:CreateTexture(nil, "ARTWORK")
+				left:SetPoint("LEFT", self, "LEFT", 4, 0)
+				left:SetPoint("RIGHT", label, "LEFT", -8, 0)
+				left:SetHeight(2)
+				left:SetColorTexture(1, 1, 1, 1)
+				left:SetGradient("HORIZONTAL", faint, strong)
+				self.HeadingLeft = left
+
+				local right = self:CreateTexture(nil, "ARTWORK")
+				right:SetPoint("LEFT", label, "RIGHT", 8, 0)
+				right:SetPoint("RIGHT", self, "RIGHT", -4, 0)
+				right:SetHeight(2)
+				right:SetColorTexture(1, 1, 1, 1)
+				right:SetGradient("HORIZONTAL", strong, faint)
+				self.HeadingRight = right
+			end
+			self.Divider:SetShown(not hasLabel)
+			if self.Heading then
+				self.Heading:SetShown(hasLabel)
+				self.HeadingLeft:SetShown(hasLabel)
+				self.HeadingRight:SetShown(hasLabel)
+				if hasLabel then
+					self.Heading:SetText(data.label)
+					self:ApplyLayout()
 				end
 			end
+			local height = getRowHeightOverride(selection and selection.parent, "divider") or (hasLabel and 20 or 16)
+			self.fixedHeight = height
+			self:SetHeight(height)
+			self.Divider:SetHeight(height)
 		end
 		return frame
 	end, function(_, frame)
@@ -4572,7 +4614,9 @@ function Internal.CreateSettingsView(_, parent)
 				pendingDivider = visible and data or nil
 			elseif visible then
 				if pendingDivider then
-					if offset > 0 or (pendingDivider.name and pendingDivider.name ~= "") then append(pendingDivider) end
+					if offset > 0 or (pendingDivider.name and pendingDivider.name ~= "") or (type(pendingDivider.label) == "string" and pendingDivider.label ~= "") then
+						append(pendingDivider)
+					end
 					pendingDivider = nil
 				end
 				append(data)
