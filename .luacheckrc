@@ -94,6 +94,15 @@ globals = {
 	"LibEQOLDebugExampleDB",
 }
 
+read_globals = {
+	"BROWSE_NO_RESULTS",
+	"EditModeSystemMixin",
+	"EditModeUtil",
+	"issecretvalue",
+	"strlower",
+	"strtrim",
+}
+
 files = {
 	["libs/LibStub/LibStub.lua"] = {
 		max_line_length = false,
