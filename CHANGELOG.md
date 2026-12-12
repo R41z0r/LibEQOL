@@ -13,6 +13,7 @@ Optimized:
 
 - Edit Mode: Avoid resizing classic settings dialogs twice when opening them.
 - Edit Mode: Reduce work when showing selected options in MultiDropdown summaries.
+- Edit Mode: Build sound menus with fixed option lists only when opened.
 
 Fixed:
 

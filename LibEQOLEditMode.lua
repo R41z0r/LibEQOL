@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000009
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000010
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -3007,7 +3007,40 @@ end
 local function buildDropdown()
 	local mixin = {}
 
+	local function enableDelayedSoundMenu(dropdown, data)
+		dropdown._eqolClosedSoundSetting = data
+		if dropdown._eqolDelayedSoundMenu then return end
+		dropdown._eqolDelayedSoundMenu = true
+
+		local openMenu, signalUpdate = dropdown.OpenMenu, dropdown.SignalUpdate
+		function dropdown:OpenMenu(...)
+			if not self._eqolClosedSoundSetting then return openMenu(self, ...) end
+			-- Blizzard generates the description before the menu is marked open.
+			self._eqolOpeningSoundMenu = true
+			local ok, err = pcall(openMenu, self, ...)
+			self._eqolOpeningSoundMenu = nil
+			if not ok then error(err, 0) end
+		end
+
+		function dropdown:SignalUpdate(...)
+			local setting = self._eqolClosedSoundSetting
+			if not setting or self._eqolOpeningSoundMenu or self:IsMenuOpen() then return signalUpdate(self, ...) end
+			local selected = setting.get(lib.activeLayoutName, lib:GetActiveLayoutIndex())
+			local text
+			for _, option in next, setting.values do
+				local label = option.text or option.label
+				local value = option.value ~= nil and option.value or label
+				if selected == value and label ~= nil then
+					text = text and (text .. _G.LIST_DELIMITER .. label) or label
+					if self.dontConcatenateText then break end
+				end
+			end
+			self:SetText(text or self:GetDefaultText())
+		end
+	end
+
 	function mixin:Setup(data, selection)
+		self.Dropdown._eqolClosedSoundSetting = nil
 		self.setting = data
 		self.Label:SetText(data.name)
 		self.ignoreInLayout = nil
@@ -3042,7 +3075,11 @@ local function buildDropdown()
 				end
 			end)
 		elseif data.values then
-			self.Dropdown:SetupMenu(function(_, rootDescription)
+			local isSound = data.kind == lib.SettingType.SoundDropdown
+			local delayMenu = isSound and type(data.values) == "table" and type(data.get) == "function"
+			if delayMenu then enableDelayedSoundMenu(self.Dropdown, data) end
+			self.Dropdown:SetupMenu(function(owner, rootDescription)
+				if delayMenu and not owner._eqolOpeningSoundMenu and not owner:IsMenuOpen() then return end
 				if data.height then
 					rootDescription:SetScrollMode(data.height)
 				end
@@ -3050,7 +3087,6 @@ local function buildDropdown()
 				if type(values) == "function" then
 					values = values(lib.activeLayoutName, lib:GetActiveLayoutIndex())
 				end
-				local isSound = data.kind == lib.SettingType.SoundDropdown
 				local token = isSound and Internal:CaptureSettingsRow(self)
 				for _, value in next, values or {} do
 					local label = value.text or value.label
@@ -3109,6 +3145,7 @@ local function buildDropdown()
 
 		return frame
 	end, function(_, frame)
+		frame.Dropdown._eqolClosedSoundSetting = nil
 		frame:Hide()
 		frame.layoutIndex = nil
 	end
