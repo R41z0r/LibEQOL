@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000006
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000007
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -5904,6 +5904,7 @@ local function selectSelection(selection)
 		return
 	end
 	resetSelectionIndicators()
+	EventRegistry:TriggerEvent("EditModeExternal.hideDialog")
 	if EditModeManagerFrame and EditModeManagerFrame.ClearSelectedSystem then
 		EditModeManagerFrame:ClearSelectedSystem()
 	end
@@ -6119,12 +6120,24 @@ lib.eventHandlersSpec = lib.eventHandlersSpec or {}
 lib.eventHandlersContext = lib.eventHandlersContext or {}
 lib.eventHandlersLayoutDuplicate = lib.eventHandlersLayoutDuplicate or {}
 
+function Internal.BindExternalDialog(dialog)
+	if dialog.externalDialogBound then return end
+	dialog.externalDialogBound = true
+	EventRegistry:RegisterCallback("EditModeExternal.hideDialog", function(self)
+		if lib.isEditing and self.mode == "edit" and self:IsShown() then
+			hideOverlapMenu()
+			self:Hide()
+		end
+	end, dialog)
+end
+
 function Internal:EnsureDialog()
 	if not self.dialog then
 		self.dialog = self.CreateDialog()
 		self.dialog:HookScript("OnHide", function()
 			resetSelectionIndicators()
 		end)
+		Internal.BindExternalDialog(self.dialog)
 		applyDialogPosition(self.dialog)
 	end
 
@@ -7066,6 +7079,7 @@ function Internal:RefreshSettingValues(targetSettings, fromDeferred)
 end
 
 -- A public embed may have built its dialog before this version loaded.
+if Internal.dialog then Internal.BindExternalDialog(Internal.dialog) end
 if Internal.managerEyeButton then
 	local previous = Internal.managerEyeButton
 	if not previous.overlayProviders then previous:Hide() end
