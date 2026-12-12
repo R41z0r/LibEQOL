@@ -4,6 +4,9 @@
 
 Added:
 
+- Edit Mode: Search by frame, category, or addon. Show all and Hide all apply only to matches.
+- Edit Mode: Hover over a frame in the visibility menu to highlight it in Edit Mode.
+- Edit Mode: Share one frame visibility menu with separate groups for each addon.
 - Edit Mode: Snap to visible frames shared by other addons. Moving a frame saves its own position without linking it to the target.
 
 Optimized:
@@ -12,6 +15,8 @@ Optimized:
 
 Fixed:
 
+- Edit Mode: The frame visibility menu opens to the right of the Edit Mode hub by default and stays in place when the hub expands or collapses.
+- Edit Mode: The frame visibility menu now blocks tooltips from frames behind it.
 - Edit Mode: Close the previous settings dialog when selecting a frame from another supported addon.
 - Edit Mode: Show one eye button for all participating addons.
 - Edit Mode: Keep an open settings dialog in place when opening the same frame through the API.

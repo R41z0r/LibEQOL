@@ -16,7 +16,7 @@ Full docs live at: https://github.com/R41z0r/LibEQOL/wiki
   ```
   <Include file="libs/LibEQOL/LibEQOL.xml" />
   ```
-- **Private Edit Mode embed:** Load `libs/LibEQOL/LibEQOLEditModePrivate.xml` from your TOC or include it from XML. Access `addon.LibEQOLEditMode` in a Lua file loaded after it, using the addon's private table from `local _, addon = ...`. This entry point needs no LibStub and can run alongside public or private copies loaded by other addons. Each private copy uses the implementation shipped by its own addon, and its manager eye controls the frames registered with that instance.
+- **Private Edit Mode embed:** Load `libs/LibEQOL/LibEQOLEditModePrivate.xml` from your TOC or include it from XML. Access `addon.LibEQOLEditMode` in a Lua file loaded after it, using the addon's private table from `local _, addon = ...`. This entry point needs no LibStub and can run alongside public or private copies loaded by other addons. Each private copy uses the implementation shipped by its own addon, and shares the overlay eye and frame visibility menu with other compatible instances.
   ```xml
   <Include file="libs/LibEQOL/LibEQOLEditModePrivate.xml" />
   ```
@@ -104,7 +104,7 @@ end)
 - The same settings dialog can also be spawned outside Edit Mode for a custom standalone config popup, but only when you opt in via the standalone API.
 - Optional max height for per-frame settings lists with automatic scrolling.
 - Per-frame action buttons plus automatic "Reset Position" button (can be hidden).
-- Optional checkbox panel under the Edit Mode manager for toggling your addon frames on/off.
+- Use `AddManagerToggle(data)` to list frames in the shared visibility menu. Set `data.addonName` to group entries by addon. It defaults to the addon that loaded the library. LibStub consumers should supply their own addon name and unique toggle and category IDs.
 - Callbacks for entering/exiting Edit Mode and when the active layout changes.
 - Helpers to refresh setting enable states when your backing data changes.
 

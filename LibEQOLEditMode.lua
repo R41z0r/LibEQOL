@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000007
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000008
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -45,6 +45,8 @@ end
 -- Namespaces/state ----------------------------------------------------------------
 lib.internal = lib.internal or {}
 local Internal = lib.internal
+
+Internal.managerAddonName = ...
 
 local State = {
 	selectionRegistry = lib.selectionRegistry or {},
@@ -1199,12 +1201,7 @@ local function anchorManagerControl(control, kind)
 		else
 			control:SetPoint("TOPLEFT", EditModeManagerFrame, "TOPLEFT", 6, -6)
 		end
-	elseif kind == "menu" then
-		if previous then
-			control:SetPoint("TOP", previous, "BOTTOM", 0, -4)
-		else
-			control:SetPoint("TOPRIGHT", EditModeManagerFrame, "TOPLEFT", -4, -38)
-		end
+
 	else
 		control:SetPoint("BOTTOMLEFT", previous or EditModeManagerFrame, "TOPLEFT", 0, 6)
 		control:SetPoint("BOTTOMRIGHT", previous or EditModeManagerFrame, "TOPRIGHT", 0, 6)
@@ -1539,6 +1536,11 @@ local function applyManagerToggleValue(data, value)
 	return true
 end
 
+Internal.managerSelections = State.selectionRegistry
+Internal.resolveToggleFrames = resolveManagerToggleFrames
+Internal.getToggle = getManagerToggleValue
+Internal.applyToggle = applyManagerToggleValue
+
 local function createManagerToggleButton(parent)
 	local button = CreateFrame("Frame", nil, parent, "EditModeManagerSettingCheckButtonTemplate")
 	button.fixedHeight = DEFAULT_MANAGER_TOGGLE_ROW_HEIGHT
@@ -1559,13 +1561,40 @@ local function createManagerToggleButton(parent)
 		end
 		self.Label:SetWidth(labelWidth)
 	end
+	-- Use the selection's visual feedback without opening its instructional tooltip.
+	function button:ClearFrameHighlight()
+		local targets = self.highlightedSelections
+		if not targets then return end
+		for selection in pairs(targets) do
+			selection:ShowEditInstructions(false)
+			targets[selection] = nil
+		end
+	end
+	button:SetMouseOverCallback(function(hovered)
+		button:ClearFrameHighlight()
+		if not hovered or not button.data or not button:ShouldEnable() then return end
+		local provider = button.provider
+		if provider.managerRows[button.data.id] ~= button.data then return end
+		local frames = provider.resolveToggleFrames(button.data)
+		if not frames then return end
+		for _, frame in ipairs(frames) do
+			local selection = provider.managerSelections[frame]
+			if selection and selection.ShowEditInstructions and selection:IsVisible() and not selection.overlayHidden then
+				button.highlightedSelections = button.highlightedSelections or {}
+				button.highlightedSelections[selection] = true
+				selection:ShowEditInstructions(true)
+			end
+		end
+	end)
+	button:HookScript("OnHide", button.ClearFrameHighlight)
 	function button:OnCheckButtonClick()
 		if not self.data then
 			return
 		end
 		local value = self.Button:GetChecked() and true or false
-		if not applyManagerToggleValue(self.data, value) then
-			self.Button:SetChecked(getManagerToggleValue(self.data))
+		if not self.provider or self.provider.managerRows[self.data.id] ~= self.data then return end
+		if not self.provider.applyToggle(self.data, value) then
+			self.Button:SetChecked(self.provider.getToggle(self.data))
 			return
 		end
 		if Internal.RefreshManagerTogglePanel then
@@ -1573,28 +1602,39 @@ local function createManagerToggleButton(parent)
 		end
 	end
 	function button:ShouldEnable()
-		if not self.data then
-			return true
-		end
-		if isInCombat() and not self.data.allowInCombat then
-			return false
-		end
-		local layoutName = lib.activeLayoutName
-		local layoutIndex = lib:GetActiveLayoutIndex()
-		if self.data.isEnabled then
-			local ok, result = pcall(self.data.isEnabled, layoutName, layoutIndex)
-			if ok then
-				return result ~= false
-			end
-		elseif self.data.disabled then
-			local ok, result = pcall(self.data.disabled, layoutName, layoutIndex)
-			if ok then
-				return result ~= true
-			end
-		end
-		return true
+		return not self.data or self.provider:IsManagerToggleEnabled(self.data)
 	end
 	return button
+end
+
+-- Only the host builds the panel. Other embeds keep their own settings and callbacks.
+function Internal:JoinManagerMenu()
+	if self.managerMenu then return end
+	local event = "LibEQOL.GetManagerMenu"
+	local request = {}
+	EventRegistry:TriggerEvent(event, request)
+	local menu = request.menu
+	if not menu then
+		menu = { providers = {}, host = self }
+		EventRegistry:RegisterCallback(event, function(shared, result) result.menu = shared end, menu)
+	end
+	self.managerMenu = menu
+	self.managerMenuIndex = #menu.providers + 1
+	menu.providers[self.managerMenuIndex] = self
+	self.managerRows = State.managerToggleSpecs
+	self.managerOrder = State.managerToggleOrder
+	if #menu.providers > 1 and not menu.host.managerTogglePanelConfig then
+		menu.host.managerTogglePanelConfig = {}
+		menu.host.managerTogglePanelConfigurationDirty = true
+	end
+end
+
+function Internal:HasManagerToggles()
+	if not self.managerMenu then return #State.managerToggleOrder > 0 end
+	for _, provider in ipairs(self.managerMenu.providers) do
+		if #provider.managerOrder > 0 then return true end
+	end
+	return false
 end
 
 function Internal:UpdateManagerMenuButton()
@@ -1603,7 +1643,7 @@ function Internal:UpdateManagerMenuButton()
 		return
 	end
 	local config = self.managerTogglePanelConfig
-	button:SetShown(config ~= nil and #State.managerToggleOrder > 0)
+	button:SetShown(config ~= nil and self.managerMenu and self.managerMenu.host == self and self:HasManagerToggles())
 	if not config then
 		return
 	end
@@ -1618,14 +1658,18 @@ function Internal:UpdateManagerMenuButton()
 end
 
 function Internal:EnsureManagerMenuButton()
-	if self.managerMenuButton or not EditModeManagerFrame or not self.managerTogglePanelConfig then
+	if self.managerMenuButton or not EditModeManagerFrame or not self.managerTogglePanelConfig or not self.managerMenu then
 		return
 	end
 	local button = CreateFrame("Button", nil, EditModeManagerFrame)
 	self.managerMenuButton = button
 	button.ignoreInLayout = true
 	button:SetSize(32, 32)
-	anchorManagerControl(button, "menu")
+	if EditModeManagerFrame.CloseButton then
+		button:SetPoint("RIGHT", EditModeManagerFrame.CloseButton, "LEFT", -40, 0)
+	else
+		button:SetPoint("TOPRIGHT", EditModeManagerFrame, "TOPRIGHT", -78, -6)
+	end
 	button.Icon = button:CreateTexture(nil, "ARTWORK")
 	button.Icon:SetPoint("CENTER")
 	button:SetHighlightTexture([[Interface\Buttons\ButtonHilight-Square]])
@@ -1649,17 +1693,43 @@ function Internal:EnsureManagerMenuButton()
 	self:UpdateManagerMenuButton()
 end
 
-function Internal:ApplyAllManagerToggles(value)
-	-- Snapshot IDs, since a toggle callback can register or remove entries.
-	local ids = {}
-	for index, id in ipairs(State.managerToggleOrder) do
-		ids[index] = id
+function Internal:IsManagerToggleEnabled(data)
+	if not data then
+		return true
 	end
-	for _, id in ipairs(ids) do
-		local row = self.managerToggleButtons and self.managerToggleButtons[id]
-		local data = State.managerToggleSpecs[id]
-		if data and row and row.data == data and row:ShouldEnable() and State.managerToggleSpecs[id] == data then
-			applyManagerToggleValue(data, value)
+	if isInCombat() and not data.allowInCombat then
+		return false
+	end
+	local layoutName = lib.activeLayoutName
+	local layoutIndex = lib:GetActiveLayoutIndex()
+	if data.isEnabled then
+		local ok, result = pcall(data.isEnabled, layoutName, layoutIndex)
+		if ok then
+			return result ~= false
+		end
+	elseif data.disabled then
+		local ok, result = pcall(data.disabled, layoutName, layoutIndex)
+		if ok then
+			return result ~= true
+		end
+	end
+	return true
+end
+
+function Internal:ApplyAllManagerToggles(value)
+	-- A setter may remove another row or change its enabled state.
+	local pending = {}
+	for _, provider in ipairs(self.managerMenu.providers) do
+		for _, id in ipairs(provider.managerOrder) do
+			local data = provider.managerRows[id]
+			if data and (not self.managerMatches or self.managerMatches[data]) then pending[#pending + 1] = { provider = provider, data = data } end
+		end
+	end
+	for _, entry in ipairs(pending) do
+		local provider, data = entry.provider, entry.data
+		if provider.managerRows[data.id] == data and provider:IsManagerToggleEnabled(data)
+			and provider.managerRows[data.id] == data then
+			provider.applyToggle(data, value)
 		end
 	end
 	self:RefreshManagerTogglePanel()
@@ -1679,18 +1749,18 @@ local function ensureManagerTogglePanel()
 
 	local panel = CreateFrame("Frame", nil, EditModeManagerFrame)
 	panel.ignoreInLayout = true
-	if private then
-		anchorManagerControl(panel, "panel")
-	else
-		panel:SetPoint("TOPLEFT", EditModeManagerFrame, "BOTTOMLEFT", 0, -6)
-		panel:SetPoint("TOPRIGHT", EditModeManagerFrame, "BOTTOMRIGHT", 0, -6)
+	local function setDefaultPosition()
+		panel:SetWidth(EditModeManagerFrame:GetWidth())
+		panel:SetPoint("TOPLEFT", EditModeManagerFrame, "TOPRIGHT", 8, 0)
 	end
+	panel:SetClampedToScreen(true)
+	setDefaultPosition()
 	panel:SetHeight(1)
+	panel:EnableMouse(true)
 	panel:SetFrameStrata(EditModeManagerFrame:GetFrameStrata())
 	panel:SetFrameLevel(EditModeManagerFrame:GetFrameLevel())
 	panel:Hide()
 
-	local defaultPoints = { { panel:GetPoint(1) }, { panel:GetPoint(2) } }
 	local border = CreateFrame("Frame", nil, panel, "DialogBorderTranslucentTemplate")
 	border.ignoreInLayout = true
 
@@ -1817,6 +1887,34 @@ local function ensureManagerTogglePanel()
 			header:SetHeight(26)
 			header.Title = header:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
 			header.Title:SetPoint("LEFT", 4, 0)
+			header.Title:SetJustifyH("LEFT")
+			local search = CreateFrame("EditBox", nil, header, "SearchBoxTemplate")
+			panel.Search = search
+			search:SetSize(180, 22)
+			search:SetPoint("RIGHT", -4, 0)
+			search:SetAutoFocus(false)
+			header.Title:SetPoint("RIGHT", search, "LEFT", -16, 0)
+			local onTextChanged = search:GetScript("OnTextChanged")
+			search:SetScript("OnTextChanged", function(box, userInput)
+				if onTextChanged then onTextChanged(box, userInput) end
+				local query = strlower(strtrim(search:GetText()))
+				if query == "" then query = nil end
+				if query == panel.query then return end
+				panel.query = query
+				if not panel:IsShown() then return end
+				panel.Scroll:SetVerticalScroll(0)
+				if query and not panel.expanded then panel:SetExpandedState(true) end
+				Internal:RefreshManagerTogglePanel()
+			end)
+			search:SetScript("OnEscapePressed", function()
+				search:SetText("")
+				search:ClearFocus()
+			end)
+			panel:HookScript("OnHide", function()
+				panel.query = nil
+				search:ClearFocus()
+				if search:GetText() ~= "" then search:SetText("") end
+			end)
 			header:EnableMouse(true)
 			header:RegisterForDrag("LeftButton")
 			header:SetScript("OnDragStart", function()
@@ -1853,8 +1951,8 @@ local function ensureManagerTogglePanel()
 					return
 				end
 				local current = Internal.managerTogglePanelConfig
-				local x, y = self:GetCenter()
-				local managerX, managerY = EditModeManagerFrame:GetCenter()
+				local x, y = self:GetLeft(), self:GetTop()
+				local managerX, managerY = EditModeManagerFrame:GetRight(), EditModeManagerFrame:GetTop()
 				if current ~= drag.config or isInCombat() or not (x and y and managerX and managerY) then
 					self:CancelConfigurationDrag()
 					return
@@ -1863,12 +1961,11 @@ local function ensureManagerTogglePanel()
 				self:StopMovingOrSizing()
 				self:ClearAllPoints()
 				self:SetWidth(drag.width)
-				self:SetPoint("CENTER", EditModeManagerFrame, "CENTER", x - managerX, y - managerY)
+				self:SetPoint("TOPLEFT", EditModeManagerFrame, "TOPRIGHT", x - managerX, y - managerY)
 				self.positionConfigured = true
-				securecallfunction(current.setPosition, "CENTER", "CENTER", x - managerX, y - managerY)
+				securecallfunction(current.setPosition, "TOPLEFT", "TOPRIGHT", x - managerX, y - managerY)
 			end)
 			self:SetMovable(true)
-			self:SetClampedToScreen(true)
 
 			local actions = CreateFrame("Frame", nil, header)
 			header.Actions = actions
@@ -1915,12 +2012,7 @@ local function ensureManagerTogglePanel()
 			self.positionConfigured = true
 		elseif self.positionConfigured and (changedOwner or (config and config.getPosition)) then
 			self:ClearAllPoints()
-			self:SetWidth(0)
-			for _, point in ipairs(defaultPoints) do
-				if point[1] then
-					self:SetPoint(point[1], point[2], point[3], point[4], point[5])
-				end
-			end
+			setDefaultPosition()
 			self.positionConfigured = nil
 		end
 	end
@@ -1946,6 +2038,7 @@ local function ensureManagerTogglePanel()
 
 	panel:SetExpandedState(panel.expanded)
 
+	panel.sharedMenu = true
 	Internal.managerTogglePanel = panel
 	return panel
 end
@@ -1958,9 +2051,15 @@ local function createManagerToggleCategoryBlock(parent)
 	title:SetHeight(24)
 	title.layoutIndex = 1
 	title.Text = title:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
-	title.Text:SetPoint("LEFT", 4, 0)
-	title.Text:SetPoint("RIGHT", -4, 0)
+	title.Text:SetPoint("TOPLEFT", 4, 0)
+	title.Text:SetPoint("TOPRIGHT", -4, 0)
+	title.Text:SetHeight(24)
 	title.Text:SetJustifyH("LEFT")
+	title.Category = title:CreateFontString(nil, "ARTWORK", "GameFontHighlightMedium")
+	title.Category:SetPoint("TOPLEFT", title.Text, "BOTTOMLEFT")
+	title.Category:SetPoint("TOPRIGHT", title.Text, "BOTTOMRIGHT")
+	title.Category:SetHeight(22)
+	title.Category:SetJustifyH("LEFT")
 	block.Title = title
 
 	local container = CreateFrame("Frame", nil, block, "GridLayoutFrame")
@@ -2034,11 +2133,14 @@ end
 
 function Internal:RefreshManagerTogglePanel()
 	self.managerToggleRefreshPending = nil
+	if not self.managerMenu then
+		if #State.managerToggleOrder == 0 then return end
+		self:JoinManagerMenu()
+	end
+	if self.managerMenu.host ~= self then return self.managerMenu.host:RefreshManagerTogglePanel() end
 	self:EnsureManagerMenuButton()
 	self:UpdateManagerMenuButton()
-	if self.managerTogglePanelConfig and self.managerTogglePanelOpen and self.managerTogglePanel
-		and not self.managerTogglePanel.ApplyConfiguration
-	then
+	if self.managerTogglePanel and not self.managerTogglePanel.sharedMenu then
 		self.managerTogglePanel:Hide()
 		for _, row in pairs(self.managerToggleButtons or {}) do
 			retireManagerToggleRow(row)
@@ -2049,7 +2151,7 @@ function Internal:RefreshManagerTogglePanel()
 		self.managerTogglePanelConfigurationDirty = true
 	end
 	local panel
-	if #State.managerToggleOrder == 0 then
+	if not self:HasManagerToggles() then
 		panel = self.managerTogglePanel
 	elseif self.managerTogglePanelConfig and not self.managerTogglePanelOpen then
 		if self.managerTogglePanel then
@@ -2069,42 +2171,14 @@ function Internal:RefreshManagerTogglePanel()
 	Internal.managerToggleButtons = buttons
 	Internal.managerToggleCategoryBlocks = blocks
 
-	local categories = {}
-	local orderIndex = 0
-	for _, id in ipairs(State.managerToggleOrder) do
-		local data = State.managerToggleSpecs[id]
-		if data then
-			orderIndex = orderIndex + 1
-			local categoryId, categorySpec = resolveManagerToggleCategory(data)
-			local entryList = categories[categoryId]
-			if not entryList then
-				entryList = { id = categoryId, spec = categorySpec, entries = {} }
-				categories[categoryId] = entryList
-			end
-			local label = data.label or data.name or data.id or id
-			entryList.entries[#entryList.entries + 1] = {
-				id = id,
-				data = data,
-				label = label,
-				order = orderIndex,
-			}
-		end
+	local orderedCategories = self:ManagerCategories()
+	local grouped = #orderedCategories > 0 and orderedCategories[1].addon ~= orderedCategories[#orderedCategories].addon
+	self.managerMatches = nil
+	if panel.query then
+		self.managerMatches = self:FilterManagerCategories(orderedCategories, panel.query)
 	end
-
-	local orderedCategories = {}
-	local queued = {}
-	for _, categoryId in ipairs(State.managerCategoryOrder) do
-		local entryList = categories[categoryId]
-		if entryList and #entryList.entries > 0 then
-			orderedCategories[#orderedCategories + 1] = entryList
-			queued[categoryId] = true
-		end
-	end
-	for categoryId, entryList in pairs(categories) do
-		if not queued[categoryId] and #entryList.entries > 0 then
-			orderedCategories[#orderedCategories + 1] = entryList
-		end
-	end
+	local empty = #orderedCategories == 0
+	local previousAddon
 
 	local usedButtons = {}
 	local usedBlocks = {}
@@ -2121,9 +2195,17 @@ function Internal:RefreshManagerTogglePanel()
 		block:Show()
 
 		local title = block.Title
-		if title and title.Text then
-			title.Text:SetText(category.spec and category.spec.label or category.id)
+		local first = previousAddon ~= category.addon
+		local heading = grouped and first
+		local subtitle = heading and not category.default
+		title.Text:SetText(heading and category.addon or category.spec.label)
+		if title.Category then
+			title.Text:SetFontObject((heading or not grouped) and "GameFontNormalLarge" or "GameFontHighlightMedium")
+			title.Category:SetShown(subtitle)
+			if subtitle then title.Category:SetText(category.spec.label) end
+			title:SetHeight(subtitle and 46 or 24)
 		end
+		previousAddon = category.addon
 
 		local container = block.Container
 		if container then
@@ -2134,23 +2216,25 @@ function Internal:RefreshManagerTogglePanel()
 			local rowIndex = 0
 			for _, entry in ipairs(category.entries) do
 				rowIndex = rowIndex + 1
-				local row = buttons[entry.id]
+				local row = buttons[entry.key]
 				if not row then
 					row = createManagerToggleButton(container)
-					buttons[entry.id] = row
+					buttons[entry.key] = row
 				elseif row:GetParent() ~= container then
 					row:SetParent(container)
 				end
+				if row.data and row.data ~= entry.data then row:ClearFrameHighlight() end
+				row.provider = category.provider
 				row.data = entry.data
 				row.layoutIndex = rowIndex
 				row.ignoreInLayout = nil
 				row.Label:SetText(entry.label)
-				row.Button:SetChecked(getManagerToggleValue(entry.data))
+				row.Button:SetChecked(category.provider.getToggle(entry.data))
 				row:Show()
 				if row.EditModeCheckButton_OnShow then
 					row:EditModeCheckButton_OnShow()
 				end
-				usedButtons[entry.id] = true
+				usedButtons[entry.key] = true
 			end
 			if container.Layout then
 				container:Layout()
@@ -2176,22 +2260,98 @@ function Internal:RefreshManagerTogglePanel()
 		end
 	end
 
-	if blockIndex > 0 then
+	local showPanel = blockIndex > 0 or (panel.query and self:HasManagerToggles()) or false
+	if showPanel then
 		if self.managerTogglePanelConfigurationDirty then
 			if panel.ApplyConfiguration and not panel.managerConfigDragging then
 				self.managerTogglePanelConfigurationDirty = nil
 				panel:ApplyConfiguration()
 			end
 		end
+		if panel.CustomHeader and self.managerTogglePanelConfig then
+			local config = self.managerTogglePanelConfig
+			panel.CustomHeader.Actions.ShowAll:SetEnabled(not empty)
+			panel.CustomHeader.Actions.HideAll:SetEnabled(not empty)
+			panel.CustomHeader.Title:SetText((empty and BROWSE_NO_RESULTS) or (grouped and config.menuTitle) or config.title or "Edit Mode frames")
+		end
 		if list.Layout then
 			list:Layout()
 		end
 		panel:ApplyScrollLimit()
 	end
-	panel:SetShown(blockIndex > 0)
+	panel:SetShown(showPanel)
+end
+
+function Internal:FilterManagerCategories(categories, query)
+	local matches = {}
+	local function contains(text) return strlower(text):find(query, 1, true) end
+	for i = #categories, 1, -1 do
+		local category = categories[i]
+		local all = contains(category.addon) or contains(category.spec.label)
+		local entries = category.entries
+		local count = 0
+		for _, entry in ipairs(entries) do
+			if all or contains(entry.label) then
+				count = count + 1
+				entries[count] = entry
+				matches[entry.data] = true
+			end
+		end
+		for j = #entries, count + 1, -1 do entries[j] = nil end
+		if count == 0 then table.remove(categories, i) end
+	end
+	return matches
+end
+
+function Internal:AppendManagerCategories(result, host)
+	local categories = {}
+	local order = {}
+	for i, category in ipairs(State.managerCategoryOrder) do order[category] = i end
+	local prefix = self == host and "" or ("\031" .. self.managerMenuIndex .. "\031")
+	local config = self.managerTogglePanelConfig
+	for index, id in ipairs(State.managerToggleOrder) do
+		local data = State.managerToggleSpecs[id]
+		if data then
+			local name = data.addonName or (config and config.addonName)
+			if type(name) ~= "string" or name == "" then name = self.managerAddonName end
+			local categoryId, spec = resolveManagerToggleCategory(data)
+			local key = prefix .. name .. "\031" .. categoryId
+			local group = categories[key]
+			if not group then
+				group = { id = key, addon = name, spec = spec, entries = {}, order = order[categoryId] or index, provider = self,
+					default = categoryId == "_default" }
+				categories[key] = group
+				result[#result + 1] = group
+			end
+			group.entries[#group.entries + 1] = {
+				id = id, key = prefix .. id, data = data, label = data.label or data.name or id, order = index,
+			}
+		end
+	end
+end
+
+function Internal:ManagerCategories()
+	local result = {}
+	if self.managerMenu then
+		for _, provider in ipairs(self.managerMenu.providers) do provider:AppendManagerCategories(result, self) end
+	else
+		self:AppendManagerCategories(result, self)
+	end
+	table.sort(result, function(a, b)
+		if a.addon ~= b.addon then return a.addon < b.addon end
+		if a.default ~= b.default then return a.default end
+		if a.provider ~= b.provider then return a.provider.managerMenuIndex < b.provider.managerMenuIndex end
+		local left, right = tonumber(a.spec.order) or math.huge, tonumber(b.spec.order) or math.huge
+		if left ~= right then return left < right end
+		if a.provider.managerSortLabels and a.spec.label ~= b.spec.label then return a.spec.label < b.spec.label end
+		return a.order < b.order
+	end)
+	return result
 end
 
 function Internal:RequestManagerToggleRefresh()
+	if not self.managerMenu and #State.managerToggleOrder > 0 then self:JoinManagerMenu() end
+	if self.managerMenu and self.managerMenu.host ~= self then return self.managerMenu.host:RequestManagerToggleRefresh() end
 	if not EditModeManagerFrame then
 		return
 	end
@@ -6094,7 +6254,7 @@ local function overlapGlobalMouseDown()
 	if not (lib.isEditing and menu and menu:IsShown()) then
 		return
 	end
-	if MouseIsOver and MouseIsOver(menu, 4, 4, 4, 4) then
+	if menu:IsMouseOver(4, 4, 4, 4) then
 		return
 	end
 	local focus = GetMouseFoci and GetMouseFoci() or GetMouseFocus()
@@ -7107,6 +7267,14 @@ function Internal:RefreshSettingValues(targetSettings, fromDeferred)
 end
 
 -- A public embed may have built its dialog before this version loaded.
+if #State.managerToggleOrder > 0 then
+	Internal:JoinManagerMenu()
+	if Internal.managerMenu.host ~= Internal then
+		if Internal.managerMenuButton then Internal.managerMenuButton:Hide() end
+		if Internal.managerTogglePanel then Internal.managerTogglePanel:Hide() end
+	end
+	Internal:RequestManagerToggleRefresh()
+end
 if Internal.dialog then Internal.BindExternalDialog(Internal.dialog) end
 if Internal.managerEyeButton then
 	local previous = Internal.managerEyeButton
