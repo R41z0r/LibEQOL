@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000005
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000006
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -1098,27 +1098,24 @@ local function areAllOverlayTogglesHidden()
 end
 
 local function setAllOverlayHidden(hidden)
-	local touched = false
 	for _, selection in next, State.selectionRegistry do
-		touched = true
 		updateSelectionVisuals(selection, hidden)
 	end
 	for _, entry in ipairs(Internal.managerExtraFrames) do
 		local frame = resolveFrame(entry)
 		local element = frame and frame.Selection
 		if element and element.IsShown and element.Hide then
-			touched = true
 			if hidden then
 				if Internal.managerHiddenFrames[element] == nil then
 					Internal.managerHiddenFrames[element] = {
 						shown = element:IsShown() and true or false,
 						alpha = element.GetAlpha and element:GetAlpha() or nil,
 					}
-				end
-				if element.SetAlpha then
-					element:SetAlpha(0)
-				else
-					element:Hide()
+					if element.SetAlpha then
+						element:SetAlpha(0)
+					else
+						element:Hide()
+					end
 				end
 			else
 				local wasShown = Internal.managerHiddenFrames[element]
@@ -1136,7 +1133,11 @@ local function setAllOverlayHidden(hidden)
 			end
 		end
 	end
-	return touched
+	local dialog = Internal.dialog
+	if dialog and dialog.mode ~= "standalone" and dialog.selection and dialog.HideLabelButton then
+		updateEyeButton(dialog.HideLabelButton, dialog.selection.overlayHidden)
+		dialog:Layout()
+	end
 end
 
 local function restoreManagerExtraFrames(setAlphaToOne)
@@ -1159,22 +1160,26 @@ local function restoreManagerExtraFrames(setAlphaToOne)
 	end
 end
 
+-- Discover the shared button once. Each instance keeps ownership of its selections.
+local function managerEyeState(button)
+	local any = false
+	for owner, provider in pairs(button.overlayProviders) do
+		if owner.isEditing then
+			local hidden, present = provider.state()
+			if present and not hidden then return false, true end
+			any = any or present
+		end
+	end
+	return any, any
+end
+
 local function updateManagerEyeButton()
 	local button = Internal.managerEyeButton
-	if not button then
-		return
-	end
-	if not lib.isEditing then
-		button:Hide()
-		return
-	end
-	local allHidden, hasSelections = areAllOverlayTogglesHidden()
-	button:SetShown(hasSelections)
-	if not hasSelections then
-		return
-	end
-	updateEyeButton(button, allHidden)
-	button.allHidden = allHidden
+	if not button then return end
+	local hidden, present = managerEyeState(button)
+	button.allHidden = hidden
+	button:SetShown(present)
+	if present then updateEyeButton(button, hidden) end
 end
 
 local function anchorManagerControl(control, kind)
@@ -1188,13 +1193,7 @@ local function anchorManagerControl(control, kind)
 	end
 	control._libEQOLPrivateManagerControl = kind
 	control._libEQOLPrivateManagerSlot = previous and previous._libEQOLPrivateManagerSlot + 1 or 1
-	if kind == "eye" then
-		if previous then
-			control:SetPoint("RIGHT", previous, "LEFT", -4, 0)
-		else
-			control:SetPoint("TOPRIGHT", EditModeManagerFrame, "TOPRIGHT", -78, -6)
-		end
-	elseif kind == "anchor" then
+	if kind == "anchor" then
 		if previous then
 			control:SetPoint("TOP", previous, "BOTTOM", 0, -4)
 		else
@@ -1212,16 +1211,15 @@ local function anchorManagerControl(control, kind)
 	end
 end
 
-local function ensureManagerEyeButton()
-	if Internal.managerEyeButton or not EditModeManagerFrame then
-		return
-	end
+local function createManagerEyeButton()
 	local close = EditModeManagerFrame.CloseButton
-	local button = CreateFrame("Button", nil, EditModeManagerFrame)
+	local button = CreateFrame("Button", nil, UIParent)
+	button.overlayProviders = {}
+	button.hiddenFrames = {}
 	button:SetSize(32, 32)
-	if private then
-		anchorManagerControl(button, "eye")
-	elseif close then
+	button:SetFrameStrata(EditModeManagerFrame:GetFrameStrata())
+	button:SetFrameLevel(EditModeManagerFrame:GetFrameLevel() + 1)
+	if close then
 		button:SetPoint("RIGHT", close, "LEFT", -4, 0)
 	else
 		button:SetPoint("TOPRIGHT", EditModeManagerFrame, "TOPRIGHT", -42, -6)
@@ -1237,28 +1235,19 @@ local function ensureManagerEyeButton()
 		highlight:SetAlpha(0)
 	end
 	button:SetScript("OnClick", function(self)
-		local allHidden, hasToggleable = areAllOverlayTogglesHidden()
-		if not hasToggleable then
-			return
+		local hidden, present = managerEyeState(self)
+		if not present then return end
+		for owner, provider in pairs(self.overlayProviders) do
+			if owner.isEditing then provider.apply(not hidden) end
 		end
-		setAllOverlayHidden(not allHidden)
 		updateManagerEyeButton()
-		if
-			Internal.dialog
-			and Internal.dialog.mode ~= "standalone"
-			and Internal.dialog.selection
-			and Internal.dialog.HideLabelButton
-		then
-			updateEyeButton(Internal.dialog.HideLabelButton, Internal.dialog.selection.overlayHidden)
-			Internal.dialog:Layout()
-		end
 	end)
 	button:SetScript("OnEnter", function(self)
 		if not GameTooltip then
 			return
 		end
 		GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-		local state = areAllOverlayTogglesHidden()
+		local state = managerEyeState(self)
 		local header, body = getManagerEyeTooltip(state)
 		GameTooltip:SetText(header or "Toggle")
 		if body then
@@ -1267,6 +1256,21 @@ local function ensureManagerEyeButton()
 		GameTooltip:Show()
 	end)
 	button:SetScript("OnLeave", GameTooltip_Hide)
+	return button
+end
+
+local function ensureManagerEyeButton()
+	if Internal.managerEyeButton or not EditModeManagerFrame then return end
+	local event = "LibEQOL.GetManagerEyeButton"
+	local request = {}
+	EventRegistry:TriggerEvent(event, request)
+	local button = request.button
+	if not button then
+		button = createManagerEyeButton()
+		EventRegistry:RegisterCallback(event, function(self, result) result.button = self end, button)
+	end
+	button.overlayProviders[lib] = { state = areAllOverlayTogglesHidden, apply = setAllOverlayHidden }
+	Internal.managerHiddenFrames = button.hiddenFrames
 	Internal.managerEyeButton = button
 	updateManagerEyeButton()
 end
@@ -7059,6 +7063,14 @@ function Internal:RefreshSettingValues(targetSettings, fromDeferred)
 		return
 	end
 	return self:WithSettingsReadScope(refreshDialogSettingValues, targetSettings)
+end
+
+-- A public embed may have built its dialog before this version loaded.
+if Internal.managerEyeButton then
+	local previous = Internal.managerEyeButton
+	if not previous.overlayProviders then previous:Hide() end
+	Internal.managerEyeButton = nil
+	ensureManagerEyeButton()
 end
 
 if private then

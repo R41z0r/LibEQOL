@@ -8,6 +8,7 @@ Added:
 
 Fixed:
 
+- Edit Mode: Show one eye button for all participating addons.
 - Edit Mode: Keep an open settings dialog in place when opening the same frame through the API.
 
 ## [26] - 2026-12-04
