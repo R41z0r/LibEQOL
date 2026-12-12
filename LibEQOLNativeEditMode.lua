@@ -3846,7 +3846,18 @@ function Dialog:Update(selection)
 	if not self:IsShown() then
 		applyDialogPosition(self)
 	end
-	self:Show()
+	local settleScrollLayout = not self:IsShown()
+		and not self.skipLayoutOnShow and self:GetParent():IsVisible()
+	if settleScrollLayout then
+		local skipLayoutOnShow = self.skipLayoutOnShow
+		self.skipLayoutOnShow = true
+		self:Show()
+		self.skipLayoutOnShow = skipLayoutOnShow
+		-- The scrollbar can change the content width. Settle the inner layout before sizing the dialog.
+		self:ApplySettingsScrollLimit()
+	else
+		self:Show()
+	end
 	self:Layout()
 end
 
