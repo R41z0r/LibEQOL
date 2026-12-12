@@ -2480,9 +2480,19 @@ local function buildMultiDropdown()
 		end
 		self:EnsureSummaryAnchors()
 		local texts = {}
+		local selection
 		for _, opt in ipairs(resolveOptions(self.setting, lib.activeLayoutName)) do
-			if opt.value ~= nil and self:IsSelected(opt.value) then
-				table.insert(texts, opt.text or tostring(opt.value))
+			if opt.value ~= nil then
+				local selected
+				if self.setting and not self.setting.isSelected then
+					selection = selection or self:GetSelectionMap()
+					selected = selection[opt.value] == true
+				else
+					selected = self:IsSelected(opt.value)
+				end
+				if selected then
+					table.insert(texts, opt.text or tostring(opt.value))
+				end
 			end
 		end
 		local summary = self:FormatSummaryText(texts)

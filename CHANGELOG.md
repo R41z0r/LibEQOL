@@ -6,6 +6,10 @@ Added:
 
 - Edit Mode: Snap to visible frames shared by other addons. Moving a frame saves its own position without linking it to the target.
 
+Optimized:
+
+- Edit Mode: Reduce work when showing selected options in MultiDropdown summaries.
+
 Fixed:
 
 - Edit Mode: Close the previous settings dialog when selecting a frame from another supported addon.
