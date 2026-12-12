@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000010
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000011
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -2657,6 +2657,7 @@ function Internal:ScheduleSettingsMouseCleanup()
 end
 
 function Internal:CloseSettingsInteractionsForRows(commit, onlyRow)
+	self:HideSoundPicker(onlyRow)
 	self.settingsInputDiscarding = not commit
 	local focus = _G.GetCurrentKeyBoardFocus and _G.GetCurrentKeyBoardFocus()
 	local row = self:FindSettingsRow(focus)
@@ -3002,45 +3003,262 @@ do
 			preview:Show()
 		end)
 	end
+
+	local ROW_HEIGHT, MAX_ROWS = 22, 10
+
+	local function soundOptions(data)
+		if type(data.values) == "function" then return data.values(lib.activeLayoutName, lib:GetActiveLayoutIndex()) or {} end
+		return data.values
+	end
+
+	local function optionLabel(option)
+		return option.text or option.label
+	end
+
+	local function optionValue(option)
+		return option.value ~= nil and option.value or optionLabel(option)
+	end
+
+	local function updateSoundLabel(dropdown, options, selected)
+		local text
+		for _, option in next, options do
+			local label = optionLabel(option)
+			if optionValue(option) == selected and label ~= nil then
+				text = text and (text .. _G.LIST_DELIMITER .. label) or label
+				if dropdown.dontConcatenateText then break end
+			end
+		end
+		dropdown:SetText(text or dropdown:GetDefaultText())
+	end
+
+	function Internal:HideSoundPicker(onlyRow)
+		local picker = self.soundPicker
+		if picker and picker.token and (not onlyRow or picker.token.row == onlyRow) then picker:Hide() end
+	end
+
+	local function refreshSoundRows(picker)
+		local offset = math.floor(picker.scroll:GetValue() + 0.5)
+		for index, row in ipairs(picker.rows) do
+			local option = index <= picker.visibleRows and picker.options[offset + index]
+			local preview = row.preview
+			if _G.GameTooltip and _G.GameTooltip:IsOwned(preview) then _G.GameTooltip:Hide() end
+			if option then
+				local label, value = optionLabel(option), optionValue(option)
+				row.label:SetText(label)
+				row.check:SetShown(value == picker.selected)
+				row.option.value, row.option.text = value, label
+				preview:SetShown(value ~= nil and value ~= "")
+				row:Show()
+			else
+				row:Hide()
+			end
+		end
+	end
+
+	local function createSoundPicker()
+		local picker = CreateFrame("Frame", nil, UIParent, "BackdropTemplate")
+		picker:Hide()
+		picker:SetFrameStrata("FULLSCREEN_DIALOG")
+		picker:SetClampedToScreen(true)
+		picker:EnableMouse(true)
+		picker:EnableMouseWheel(true)
+		picker:SetBackdrop({
+			bgFile = [[Interface\Tooltips\UI-Tooltip-Background]],
+			edgeFile = [[Interface\Tooltips\UI-Tooltip-Border]],
+			edgeSize = 14, insets = { left = 3, right = 3, top = 3, bottom = 3 },
+		})
+		picker:SetBackdropColor(0.055, 0.055, 0.055, 1)
+		picker:SetBackdropBorderColor(0.65, 0.60, 0.49, 1)
+
+		local scroll = CreateFrame("Slider", nil, picker)
+		scroll:SetPoint("TOPRIGHT", -7, -9)
+		scroll:SetPoint("BOTTOMRIGHT", -7, 9)
+		scroll:SetWidth(14)
+		scroll:SetOrientation("VERTICAL")
+		scroll:SetValueStep(1)
+		scroll:SetObeyStepOnDrag(true)
+		scroll:SetThumbTexture([[Interface\Buttons\UI-ScrollBar-Knob]])
+		scroll:GetThumbTexture():SetSize(14, 24)
+		local track = scroll:CreateTexture(nil, "BACKGROUND")
+		track:SetAllPoints()
+		track:SetColorTexture(0.19, 0.18, 0.16, 1)
+		picker.scroll, picker.rows = scroll, {}
+
+		for index = 1, MAX_ROWS do
+			local row = CreateFrame("Button", nil, picker)
+			row:SetPoint("TOPLEFT", picker, "TOPLEFT", 7, -7 - (index - 1) * ROW_HEIGHT)
+			row:SetPoint("RIGHT", picker, "RIGHT", -25, 0)
+			row:SetHeight(ROW_HEIGHT)
+			row:SetHighlightTexture([[Interface\QuestFrame\UI-QuestTitleHighlight]])
+
+			local check = row:CreateTexture(nil, "ARTWORK")
+			check:SetSize(18, 18)
+			check:SetPoint("LEFT", row, "LEFT", 1, 0)
+			check:SetTexture([[Interface\Buttons\UI-CheckBox-Check]])
+			local preview = CreateFrame("Button", nil, row)
+			preview:SetPoint("RIGHT", row, "RIGHT", -3, 0)
+			preview:SetSize(18, 18)
+			preview:SetNormalTexture([[Interface\Common\VoiceChat-Speaker]])
+			preview:GetNormalTexture():SetVertexColor(0.78, 0.72, 0.62, 1)
+			if preview.SetPropagateMouseClicks then preview:SetPropagateMouseClicks(false) end
+			preview:SetScript("OnEnter", function(widget)
+				widget:GetNormalTexture():SetVertexColor(1, 0.82, 0.35, 1)
+				if _G.GameTooltip then
+					_G.GameTooltip:SetOwner(widget, "ANCHOR_RIGHT")
+					_G.GameTooltip:SetText(row.option.text or _G.SOUND)
+					_G.GameTooltip:Show()
+				end
+			end)
+			preview:SetScript("OnLeave", function(widget)
+				widget:GetNormalTexture():SetVertexColor(0.78, 0.72, 0.62, 1)
+				if _G.GameTooltip and _G.GameTooltip:IsOwned(widget) then _G.GameTooltip:Hide() end
+			end)
+			preview:SetScript("OnClick", function(widget, mouseButton)
+				if mouseButton == "LeftButton" and Internal:IsSettingsRowCurrent(picker.token) then
+					if widget.StopPropagation then widget:StopPropagation() end
+					playSoundDropdownPreview(picker.token.setting, row.option)
+				end
+			end)
+			row.preview = preview
+			local label = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+			label:SetPoint("LEFT", check, "RIGHT", 3, 0)
+			label:SetPoint("RIGHT", preview, "LEFT", -5, 0)
+			label:SetJustifyH("LEFT")
+			label:SetWordWrap(false)
+			row.label, row.check, row.option = label, check, {}
+			row:SetScript("OnClick", function(self)
+				if not self:IsVisible() then return end
+				local token, owner = picker.token, picker.owner
+				if not Internal:IsSettingsRowCurrent(token) or not owner:IsVisible() or not owner:IsEnabled() or InCombatLockdown() then
+					picker:Hide()
+					return
+				end
+				local data, value = token.setting, row.option.value
+				picker:Hide()
+				data.set(lib.activeLayoutName, value, lib:GetActiveLayoutIndex())
+				if Internal:IsSettingsRowCurrent(token) then owner:SignalUpdate() end
+				Internal:RequestRefreshSettings()
+			end)
+			picker.rows[index] = row
+		end
+
+		scroll:SetScript("OnValueChanged", function()
+			if picker:IsShown() then refreshSoundRows(picker) end
+		end)
+		picker:SetScript("OnMouseWheel", function(_, delta)
+			local maximum = #picker.options - picker.visibleRows
+			scroll:SetValue(math.max(0, math.min(maximum, scroll:GetValue() - delta * 3)))
+		end)
+		picker:SetScript("OnEvent", function(self, event)
+			if event == "PLAYER_REGEN_DISABLED" or (not self:IsMouseOver() and not self.owner:IsMouseOver()) then self:Hide() end
+		end)
+		picker:SetScript("OnKeyDown", function(self, key)
+			if key == "ESCAPE" and not InCombatLockdown() then
+				self:SetPropagateKeyboardInput(false)
+				self:Hide()
+			end
+		end)
+		picker:SetScript("OnShow", function(self)
+			self:SetPropagateKeyboardInput(true)
+			self:EnableKeyboard(true)
+			self:RegisterEvent("GLOBAL_MOUSE_DOWN")
+			self:RegisterEvent("PLAYER_REGEN_DISABLED")
+		end)
+		picker:SetScript("OnHide", function(self)
+			self:UnregisterAllEvents()
+			for _, row in ipairs(self.rows) do
+				local preview = row.preview
+				if _G.GameTooltip and _G.GameTooltip:IsOwned(preview) then _G.GameTooltip:Hide() end
+				preview:Hide()
+				row.option.value, row.option.text = nil, nil
+			end
+			self.owner, self.token, self.options, self.selected = nil, nil, nil, nil
+			self:ClearAllPoints()
+		end)
+		return picker
+	end
+
+	local function openSoundPicker(owner, row)
+		if InCombatLockdown() or not owner:IsVisible() or not owner:IsEnabled() then return end
+		Internal:HideSoundPicker()
+		local menu, menuOwner = Internal:GetOwnedSettingsMenu()
+		if menu then
+			if menuOwner.CloseMenu then menuOwner:CloseMenu() else menu:Close() end
+		end
+		local data = row.setting
+		local token = Internal:CaptureSettingsRow(row)
+		local selected = data.get(lib.activeLayoutName, lib:GetActiveLayoutIndex())
+		local options = {}
+		local selectedIndex = 1
+		for _, option in next, soundOptions(data) do
+			options[#options + 1] = option
+			if selected == optionValue(option) then selectedIndex = #options end
+		end
+		if not Internal:IsSettingsRowCurrent(token) then return end
+		updateSoundLabel(owner, options, selected)
+		if #options == 0 then return end
+
+		local picker = Internal.soundPicker or createSoundPicker()
+		Internal.soundPicker = picker
+		picker.owner, picker.token, picker.options, picker.selected = owner, token, options, selected
+		local maxRows = data.height and math.max(1, math.floor(data.height / ROW_HEIGHT)) or MAX_ROWS
+		picker.visibleRows = math.min(MAX_ROWS, maxRows, #options)
+		local maxOffset = #options - picker.visibleRows
+		local height = ROW_HEIGHT * picker.visibleRows + 14
+		picker:SetSize(math.max(owner:GetWidth(), 300), height)
+		local below = (owner:GetBottom() or 0) * owner:GetEffectiveScale()
+		if below >= height * UIParent:GetEffectiveScale() then
+			picker:SetPoint("TOPLEFT", owner, "BOTTOMLEFT", 0, -3)
+		else
+			picker:SetPoint("BOTTOMLEFT", owner, "TOPLEFT", 0, 3)
+		end
+		picker.scroll:SetMinMaxValues(0, maxOffset)
+		picker.scroll:SetValue(math.min(maxOffset, selectedIndex - 1))
+		picker.scroll:SetShown(maxOffset > 0)
+		refreshSoundRows(picker)
+		picker:Show()
+	end
+
+	function Internal.SetSoundPickerOwner(dropdown, row)
+		dropdown:ClearMenuState()
+		dropdown._eqolSoundPickerRow = row
+		if not dropdown._eqolSoundPickerWrapped then
+			dropdown._eqolSoundPickerWrapped = true
+			local openMenu, closeMenu = dropdown.OpenMenu, dropdown.CloseMenu
+			local isMenuOpen, signalUpdate = dropdown.IsMenuOpen, dropdown.SignalUpdate
+			function dropdown:OpenMenu(...)
+				local soundRow = self._eqolSoundPickerRow
+				if not soundRow then return openMenu(self, ...) end
+				if not self:IsMenuOpen() then openSoundPicker(self, soundRow) end
+			end
+			function dropdown:CloseMenu(...)
+				if not self._eqolSoundPickerRow then return closeMenu(self, ...) end
+				Internal:HideSoundPicker(self._eqolSoundPickerRow)
+			end
+			function dropdown:IsMenuOpen()
+				if not self._eqolSoundPickerRow then return isMenuOpen(self) end
+				local picker = Internal.soundPicker
+				return picker and picker.owner == self and picker:IsShown() or false
+			end
+			function dropdown:SignalUpdate(...)
+				if not self._eqolSoundPickerRow then return signalUpdate(self, ...) end
+				local data = self._eqolSoundPickerRow.setting
+				updateSoundLabel(self, soundOptions(data), data.get(lib.activeLayoutName, lib:GetActiveLayoutIndex()))
+			end
+			dropdown:HookScript("OnHide", function(self)
+				if self._eqolSoundPickerRow then Internal:HideSoundPicker(self._eqolSoundPickerRow) end
+			end)
+		end
+		dropdown:SignalUpdate()
+	end
 end
 
 local function buildDropdown()
 	local mixin = {}
 
-	local function enableDelayedSoundMenu(dropdown, data)
-		dropdown._eqolClosedSoundSetting = data
-		if dropdown._eqolDelayedSoundMenu then return end
-		dropdown._eqolDelayedSoundMenu = true
-
-		local openMenu, signalUpdate = dropdown.OpenMenu, dropdown.SignalUpdate
-		function dropdown:OpenMenu(...)
-			if not self._eqolClosedSoundSetting then return openMenu(self, ...) end
-			-- Blizzard generates the description before the menu is marked open.
-			self._eqolOpeningSoundMenu = true
-			local ok, err = pcall(openMenu, self, ...)
-			self._eqolOpeningSoundMenu = nil
-			if not ok then error(err, 0) end
-		end
-
-		function dropdown:SignalUpdate(...)
-			local setting = self._eqolClosedSoundSetting
-			if not setting or self._eqolOpeningSoundMenu or self:IsMenuOpen() then return signalUpdate(self, ...) end
-			local selected = setting.get(lib.activeLayoutName, lib:GetActiveLayoutIndex())
-			local text
-			for _, option in next, setting.values do
-				local label = option.text or option.label
-				local value = option.value ~= nil and option.value or label
-				if selected == value and label ~= nil then
-					text = text and (text .. _G.LIST_DELIMITER .. label) or label
-					if self.dontConcatenateText then break end
-				end
-			end
-			self:SetText(text or self:GetDefaultText())
-		end
-	end
-
 	function mixin:Setup(data, selection)
-		self.Dropdown._eqolClosedSoundSetting = nil
+		Internal:HideSoundPicker(self)
+		self.Dropdown._eqolSoundPickerRow = nil
 		self.setting = data
 		self.Label:SetText(data.name)
 		self.ignoreInLayout = nil
@@ -3074,12 +3292,11 @@ local function buildDropdown()
 					pcall(data.generator, owner, rootDescription, data)
 				end
 			end)
+		elseif data.kind == lib.SettingType.SoundDropdown and data.values and type(data.get) == "function" and self.Dropdown.ClearMenuState then
+			Internal.SetSoundPickerOwner(self.Dropdown, self)
 		elseif data.values then
 			local isSound = data.kind == lib.SettingType.SoundDropdown
-			local delayMenu = isSound and type(data.values) == "table" and type(data.get) == "function"
-			if delayMenu then enableDelayedSoundMenu(self.Dropdown, data) end
-			self.Dropdown:SetupMenu(function(owner, rootDescription)
-				if delayMenu and not owner._eqolOpeningSoundMenu and not owner:IsMenuOpen() then return end
+			self.Dropdown:SetupMenu(function(_, rootDescription)
 				if data.height then
 					rootDescription:SetScrollMode(data.height)
 				end
@@ -3106,6 +3323,7 @@ local function buildDropdown()
 	end
 
 	function mixin:SetEnabled(enabled)
+		if not enabled then Internal:HideSoundPicker(self) end
 		self.Dropdown:SetEnabled(enabled)
 		self.Label:SetFontObject(enabled and "GameFontHighlightMedium" or "GameFontDisable")
 	end
@@ -3145,7 +3363,7 @@ local function buildDropdown()
 
 		return frame
 	end, function(_, frame)
-		frame.Dropdown._eqolClosedSoundSetting = nil
+		frame.Dropdown._eqolSoundPickerRow = nil
 		frame:Hide()
 		frame.layoutIndex = nil
 	end
@@ -7033,6 +7251,10 @@ end
 function Internal:IsSettingsInteractionActive()
 	if self.settingsInteractionsClosing then return true end
 	if self:GetOwnedSettingsMenu() then return true end
+	if self.soundPicker and self.soundPicker.token then
+		if self:IsSettingsRowCurrent(self.soundPicker.token) then return true end
+		self:HideSoundPicker()
+	end
 	local legacyOwner = self:FindSettingsRow(_G.UIDROPDOWNMENU_OPEN_MENU)
 	if legacyOwner and legacyOwner:IsShown() then return true end
 	if self:IsSettingsRowCurrent(self.settingsColorOwner) and self:IsOwnedSettingsColorPicker()
