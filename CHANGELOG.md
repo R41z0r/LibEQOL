@@ -7,10 +7,11 @@ Added:
 - Edit Mode: Search by frame, category, or addon. Show all and Hide all apply only to matches.
 - Edit Mode: Hover over a frame in the visibility menu to highlight it in Edit Mode.
 - Edit Mode: Share one frame visibility menu with separate groups for each addon.
-- Edit Mode: Snap to visible frames shared by other addons. Moving a frame saves its own position without linking it to the target.
+- Edit Mode: Snap to visible frames shared by other addons. Snapping aligns the frame without linking it to the target.
 
 Optimized:
 
+- Edit Mode: Avoid resizing classic settings dialogs twice when opening them.
 - Edit Mode: Reduce work when showing selected options in MultiDropdown summaries.
 
 Fixed:

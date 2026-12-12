@@ -96,6 +96,30 @@ EditMode:RegisterCallback("layout", function(layoutName)
 end)
 ```
 
+## Cross-addon Edit Mode (unreleased)
+
+Public LibStub and private embeds of `LibEQOLEditMode` work together in Blizzard Edit Mode. The optional native manager runs separately.
+
+- With Snap enabled, drag a frame to align it with eligible Blizzard or addon frames. Moving the target later leaves your frame in place. Save the position from your `AddFrame` callback as usual.
+- Click overlapping frames to choose which one to edit. The owning addon opens its settings and the previous Edit Mode dialog closes.
+- The manager eye toggles selection overlays across participating addons. The optional eye in a frame's settings controls just that overlay.
+- The visibility menu groups registered rows by addon. Hover over a row to highlight its visible overlays. Search by frame label, category or addon. **Show all** and **Hide all** affect only enabled matches. Esc clears the search.
+
+To add a row for a frame already registered with `AddFrame`, use the same library instance and pass the frame even if you supply your own visibility callbacks.
+
+```lua
+local addonName = ...
+EditMode:AddManagerToggle({
+    id = addonName .. ":player",
+    addonName = addonName,
+    label = "Player",
+    category = { id = addonName .. ":units", label = "Unit Frames" },
+    frame = MyFrame,
+})
+```
+
+LibStub consumers share one registry. Prefix toggle and category IDs with your addon name. Private copies keep separate registries. See [Cross-addon Edit Mode](https://github.com/R41z0r/LibEQOL/wiki/cross-addon-edit-mode) for both entry points, menu configuration and saved positions.
+
 ## Feature highlights
 
 - Selection overlay and move handles that integrate with Blizzard Edit Mode selection/highlight.
@@ -104,7 +128,6 @@ end)
 - The same settings dialog can also be spawned outside Edit Mode for a custom standalone config popup, but only when you opt in via the standalone API.
 - Optional max height for per-frame settings lists with automatic scrolling.
 - Per-frame action buttons plus automatic "Reset Position" button (can be hidden).
-- Use `AddManagerToggle(data)` to list frames in the shared visibility menu. Set `data.addonName` to group entries by addon. It defaults to the addon that loaded the library. LibStub consumers should supply their own addon name and unique toggle and category IDs.
 - Callbacks for entering/exiting Edit Mode and when the active layout changes.
 - Helpers to refresh setting enable states when your backing data changes.
 
@@ -120,9 +143,11 @@ end)
 - `SetFrameSettingsResetVisible(frame, showReset)` – hide or re-show the settings "Reset to Default" button for that frame.
 - `SetFrameSettingsMaxHeight(frame, height)` – set a max height (in pixels) for the settings list only (button bar excluded); pass `nil` to clear the override.
 - `SetFrameDragEnabled(frame, enabledOrPredicate)` – allow/deny drag + keyboard nudging for a frame; pass a boolean or function `(layoutName, layoutIndex)`; `nil` removes the override. You can also set `defaultPosition.allowDrag`/`dragEnabled` on `AddFrame`.
-- `SetFrameOverlayToggleEnabled(frame, enabled)` – show/hide the eye-button for that frame; default is disabled until you opt-in.
+- `SetFrameOverlayToggleEnabled(frame, enabled)` – show or hide the per-frame eye in the settings dialog; default is disabled until you opt-in.
 - `SetFrameCollapseExclusive(frame, enabled)` – make collapsible headers on this frame exclusive (expanding one collapses the others). You can also set `defaultPosition.collapseExclusive` (alias `exclusiveCollapse`) on `AddFrame`.
-- `AddManagerToggle(data)` / `AddManagerCheckbox(data)` – add a checkbox row under `EditModeManagerFrame` to show/hide frames. Provide `label`, `frames`, and optional `id`/`category` (if `id` is omitted, `label` is used as the id).
+- `OpenFrameSettings(frame, groupId?)` – open the registered frame in Edit Mode or focus a group in the current dialog. Reopening the same frame keeps its dialog open.
+- `AddManagerToggle(data)` / `AddManagerCheckbox(data)` – register or replace a visibility row. The key defaults to `data.name` or `data.label` when `data.id` is absent.
+- `ConfigureManagerTogglePanel(options)` – pass `{}` to enable the menu button, search and bulk actions for a single instance. This configuration is shared by all consumers of that instance. The panel defaults to 8 units right of the manager, aligned at the top. See [panel options](https://github.com/R41z0r/LibEQOL/wiki/api#configure-the-manager-toggle-panel).
 - `AddManagerCategory(data)` – register a category header (with optional sort) for manager toggles.
 - `RemoveManagerToggle(id)` / `RefreshManagerToggles()` / `SetManagerTogglePanelMaxHeight(height)` – manage or resize the manager toggle panel.
 - Default visibility flags on `AddFrame`: `default.showReset = false` hides the Reset Position button; `default.showSettingsReset = false` hides the Settings Reset button for that frame.
@@ -155,7 +180,7 @@ Kinds (from `EditMode.SettingType`):
 
 ## Distribution tips
 
-- Keep `LibStub` loading before `LibEQOL.lua` when embedding.
+- Load LibStub before public embeds. The private Edit Mode XML works without LibStub.
 - If you rely on load-on-demand, list `LibEQOL` in `OptionalDeps` so the library is ready before your code runs.
 
 ## Troubleshooting

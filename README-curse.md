@@ -4,21 +4,27 @@ Quality-of-life toolkit for WoW addons. Ships the Edit Mode helper sublib `LibEQ
 
 ## What you get
 
-- Edit Mode: selection overlay that plugs into Blizzard highlight, move handles, keyboard nudging (Shift for larger steps), per-frame reset and optional overlay toggle eye-button, overlap chooser when frames stack, callbacks for enter/exit/layout/spec, and an auto-built settings panel (checkbox, dropdown, multi dropdown, slider, color, checkbox+color, dropdown+color) with pooled widgets.
+- With Snap enabled, drag a frame to align it with eligible Blizzard or addon frames. Moving the target later leaves your frame in place. Save the position from your `AddFrame` callback as usual.
+- Click overlapping frames to choose which one to edit. The owning addon opens its settings and the previous Edit Mode dialog closes.
+- The manager eye toggles selection overlays across participating addons. The optional eye in a frame's settings controls just that overlay.
+- The visibility menu groups registered rows by addon. Hover over a row to highlight its visible overlays. Search by frame label, category or addon. **Show all** and **Hide all** affect only enabled matches. Esc clears the search.
+- Register frames with `AddFrame` and add settings with `AddFrameSettings`. Blizzard Edit Mode supports dragging, arrow-key nudging, reset buttons and pooled settings controls.
 - Settings Mode: helper layer for Blizzard Settings, powered by the same widget factory (checkbox/dropdown/multi dropdown/slider/color/sound); requires a unique `SetVariablePrefix` per addon to avoid collisions; supports per-control prefixes/variables, notify hooks, and "New" badges with auto-prefixed IDs.
 
 ## Requirements
 
 - WoW Retail or WoW Forever (uses Blizzard Edit Mode and Settings APIs)
-- LibStub (bundled by most addon frameworks)
+- LibStub for public embeds. The private Edit Mode embed works without LibStub.
 
 ## Install / embed
 
 - Standalone: drop `LibEQOL` into `Interface/AddOns` and enable it (loads automatically).
-- Embedded: place it under `libs/` and include `LibEQOL.xml`:
+- Public embed: load LibStub first, place the library under `libs/` and include `LibEQOL.xml`:
   ```
   <Include file="libs/LibEQOL/LibEQOL.xml" />
   ```
+
+- Private Edit Mode embed: include `libs/LibEQOL/LibEQOLEditModePrivate.xml`. In your next Lua file, use `local _, addon = ...` and `local EditMode = addon.LibEQOLEditMode` instead of the LibStub lookup.
 
 ## Quick start (Edit Mode)
 
@@ -40,6 +46,10 @@ EditMode:AddFrameSettings(MyFrame, {
     },
 })
 ```
+
+To list a registered frame in the visibility menu, call `EditMode:AddManagerToggle` with `frame`, `label`, `addonName` and a unique `id`. Use addon-specific IDs for both toggles and categories with LibStub. If you own the panel configuration, `EditMode:ConfigureManagerTogglePanel({})` enables the searchable menu even with one instance.
+
+[Public and private embed examples](https://github.com/R41z0r/LibEQOL/wiki/cross-addon-edit-mode) cover the shared features of Blizzard Edit Mode. The optional native manager is separate.
 
 ## Quick start (Settings Mode)
 
@@ -69,6 +79,6 @@ SettingsLib:CreateSlider(root, {
 
 ## Tips
 
-- `SetFrameDragEnabled`/`dragEnabled` let you allow/deny dragging; `enableOverlayToggle` opts into per-frame eye buttons; the overlap chooser appears when multiple registered frames sit under the cursor.
-- Call `lib.internal:RefreshSettings()` after you change data that controls `isEnabled`/`disabled` logic on visible rows.
-- Keep `LibStub` loading before `LibEQOL.lua`, and list `LibEQOL` in `OptionalDeps` if you load on demand.
+- Use `SetFrameDragEnabled` or `dragEnabled` to control dragging. Set `enableOverlayToggle = true` to add the per-frame eye.
+- Call `EditMode.internal:RefreshSettings()` after you change data that controls `isEnabled`/`disabled` logic on visible rows.
+- For public embeds, load LibStub before `LibEQOL.lua` and list `LibEQOL` in `OptionalDeps` if you load on demand.
