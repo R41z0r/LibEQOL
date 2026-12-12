@@ -15,6 +15,7 @@ Optimized:
 
 Fixed:
 
+- Edit Mode: Clicking overlapping frames from different supported addons now lets you choose which one to edit.
 - Edit Mode: The frame visibility menu opens to the right of the Edit Mode hub by default and stays in place when the hub expands or collapses.
 - Edit Mode: The frame visibility menu now blocks tooltips from frames behind it.
 - Edit Mode: Close the previous settings dialog when selecting a frame from another supported addon.

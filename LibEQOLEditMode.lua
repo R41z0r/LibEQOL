@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000008
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000009
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -6000,13 +6000,6 @@ local function finishSelectionDrag(self)
 	Internal:TriggerCallback(parent, point, roundOffset(x), roundOffset(y))
 end
 
--- Upgrade selections registered before this copy won the public version check.
-for _, selection in pairs(State.selectionRegistry) do
-	Internal:EnableSharedSnapping(selection)
-	selection:SetScript("OnDragStart", beginSelectionDrag)
-	selection:SetScript("OnDragStop", finishSelectionDrag)
-end
-
 -- Overlap chooser ---------------------------------------------------------------
 local function getCursorPositionUI()
 	local x, y = GetCursorPosition()
@@ -6047,16 +6040,6 @@ local function selectionContainsCursor(selection, cx, cy)
 		return false
 	end
 	return cx >= left and cx <= right and cy >= bottom and cy <= top
-end
-
-local function collectOverlappingSelections(cx, cy)
-	local hits = {}
-	for _, selection in pairs(State.selectionRegistry) do
-		if selectionContainsCursor(selection, cx, cy) then
-			table.insert(hits, selection)
-		end
-	end
-	return hits
 end
 
 local function ensureOverlapMenu()
@@ -6176,6 +6159,24 @@ function lib:OpenFrameSettings(frame, groupId)
 	return Internal.dialog and Internal.dialog:IsShown() and getDialogFrame(Internal.dialog) == frame or false
 end
 
+function Internal:CollectOverlappingSelections(hits, cx, cy)
+	if not lib.isEditing then return end
+	for _, selection in pairs(State.selectionRegistry) do
+		if not hits[selection] and selectionContainsCursor(selection, cx, cy) then
+			hits[#hits + 1] = selection
+			hits[selection] = selectSelection
+		end
+	end
+end
+
+function Internal:BindOverlapChooser()
+	if self.overlapChooserBound then return end
+	self.overlapChooserBound = true
+	EventRegistry:RegisterCallback("LibEQOL.GetOverlappingSelections", function(owner, hits, cx, cy)
+		if not owner:IsAnchorModeActive() then owner:CollectOverlappingSelections(hits, cx, cy) end
+	end, self)
+end
+
 local function showOverlapMenu(hits, cursorX, cursorY, primary)
 	if #hits <= 1 then
 		hideOverlapMenu()
@@ -6208,9 +6209,10 @@ local function showOverlapMenu(hits, cursorX, cursorY, primary)
 		btn:ClearAllPoints()
 		btn:SetPoint("TOPLEFT", 8, yOffset)
 		yOffset = yOffset - (menu.buttonHeight + menu.buttonSpacing)
+		local choose = hits[selection]
 		btn:SetScript("OnClick", function()
 			hideOverlapMenu()
-			selectSelection(selection)
+			if selection:IsVisible() then choose(selection) end
 		end)
 		btn:Show()
 		if btn:GetWidth() > maxWidth then
@@ -6234,7 +6236,12 @@ local function handleSelectionMouseDown(self)
 	end
 	hideOverlapMenu()
 	local cx, cy = getCursorPositionUI()
-	local hits = collectOverlappingSelections(cx, cy)
+	local hits = {}
+	if Internal:IsAnchorModeActive() then
+		Internal:CollectOverlappingSelections(hits, cx, cy)
+	else
+		EventRegistry:TriggerEvent("LibEQOL.GetOverlappingSelections", hits, cx, cy)
+	end
 	if #hits <= 1 and self.isSelected and not Internal:IsAnchorModeActive() then
 		return
 	end
@@ -6246,6 +6253,15 @@ local function handleSelectionMouseDown(self)
 		return
 	end
 	selectSelection(self)
+end
+
+-- Upgrade selections registered before this copy won the public version check.
+for _, selection in pairs(State.selectionRegistry) do
+	Internal:BindOverlapChooser()
+	selection:SetScript("OnMouseDown", handleSelectionMouseDown)
+	Internal:EnableSharedSnapping(selection)
+	selection:SetScript("OnDragStart", beginSelectionDrag)
+	selection:SetScript("OnDragStop", finishSelectionDrag)
 end
 
 -- hide overlap menu when clicking elsewhere (non-blocking)
@@ -6397,6 +6413,7 @@ end
 
 -- API ------------------------------------------------------------------------------
 function lib:AddFrame(frame, callback, default)
+	Internal:BindOverlapChooser()
 	local selection = CreateFrame("Frame", nil, frame, "EditModeSystemSelectionTemplate")
 	selection:SetAllPoints()
 	selection:SetScript("OnMouseDown", handleSelectionMouseDown)
