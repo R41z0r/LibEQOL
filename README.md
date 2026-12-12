@@ -96,7 +96,7 @@ EditMode:RegisterCallback("layout", function(layoutName)
 end)
 ```
 
-## Cross-addon Edit Mode (unreleased)
+## Cross-addon Edit Mode (version 27)
 
 Public LibStub and private embeds of `LibEQOLEditMode` work together in Blizzard Edit Mode. The optional native manager runs separately.
 
