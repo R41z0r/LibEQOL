@@ -2957,6 +2957,18 @@ end
 local function buildMultiDropdown()
 	local mixin = {}
 
+
+	function mixin:UpdateMultiDropdownHeight()
+		local height = math.max(self.multiDropdownMinHeight, self.Label:GetStringHeight() + 4)
+		if self.Summary and not self.hideSummary then
+			-- The dropdown is centered, so reserve the summary's space on both sides.
+			local summaryHeight = self.Summary:GetStringHeight() + 4
+			height = math.max(height, self.Dropdown:GetHeight() + 2 * summaryHeight)
+		end
+		self.fixedHeight = height
+		if self:GetHeight() ~= height then self:SetHeight(height) end
+	end
+
 	function mixin:Setup(data, selection)
 		self.setting = data
 		self.ignoreInLayout = nil
@@ -3018,6 +3030,7 @@ local function buildMultiDropdown()
 		if override then
 			targetHeight = override
 		end
+		self.multiDropdownMinHeight = targetHeight
 		self.fixedHeight = targetHeight
 		self:SetHeight(targetHeight)
 		if self.Summary then
@@ -3072,6 +3085,7 @@ local function buildMultiDropdown()
 		end)
 
 		self:RefreshSummary()
+		self:UpdateMultiDropdownHeight()
 
 		Util:ApplyTooltip(self, self.Dropdown, data.tooltip)
 	end
@@ -4513,6 +4527,10 @@ function Internal:LayoutSettingsRow(row, data, width)
 		labelAt(0, labelWidth)
 		rightAlign(row.Input)
 		row.Input:SetWidth(controlWidth)
+	end
+	if kind == types.MultiDropdown and row.UpdateMultiDropdownHeight then
+		row:UpdateMultiDropdownHeight()
+		return
 	end
 	row._navigationBaseHeight = row._navigationBaseHeight or row:GetHeight()
 	local height = math.max(row._navigationBaseHeight, label:GetStringHeight() + 4)

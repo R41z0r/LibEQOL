@@ -11,6 +11,7 @@ Fixed:
 - Edit Mode: Close the previous settings dialog when selecting a frame from another supported addon.
 - Edit Mode: Show one eye button for all participating addons.
 - Edit Mode: Keep an open settings dialog in place when opening the same frame through the API.
+- Edit Mode: Keep long MultiDropdown labels and summaries clear of neighboring settings.
 
 ## [26] - 2026-12-04
 
