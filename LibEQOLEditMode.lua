@@ -5115,6 +5115,7 @@ function Dialog:Update(selection)
 	self.checkedFrameSettings = checkedFrameSettings
 	self.mode = context.mode
 	self.selection = context.selection
+	self.frameSettingsDirty = nil
 	local frame = getDialogFrame(self)
 	self.Title:SetText(getDialogTitle(self))
 	self:ApplyLayoutOverrides()
@@ -6086,7 +6087,15 @@ function lib:OpenFrameSettings(frame, groupId)
 	if groupId then
 		Internal:FocusSettingGroup(frame, groupId)
 	end
-	selectSelection(selection)
+	local dialog = Internal.dialog
+	local loaders = Internal.frameSettingsLoaders
+	if selection.isSelected and dialog and dialog.mode == "edit" and dialog.selection == selection and dialog:IsShown() then
+		if dialog.frameSettingsDirty or (loaders and loaders[frame] and State.settingSheets[frame] == nil) then
+			dialog:Update(dialog.context)
+		end
+	else
+		selectSelection(selection)
+	end
 	return Internal.dialog and Internal.dialog:IsShown() and getDialogFrame(Internal.dialog) == frame or false
 end
 
@@ -6452,6 +6461,17 @@ function lib:SetFrameSettingsLoader(frame, loader)
 	if loaders then
 		loaders[frame] = loader
 	end
+	if loader and State.settingSheets[frame] == nil then
+		Internal:MarkOpenFrameSettingsDirty(frame)
+	end
+end
+
+function Internal:MarkOpenFrameSettingsDirty(frame)
+	if self.loadingFrameSettings and self.loadingFrameSettings[frame] then return end
+	local dialog = self.dialog
+	if dialog and dialog.mode == "edit" and dialog:IsShown() and getDialogFrame(dialog) == frame then
+		dialog.frameSettingsDirty = true
+	end
 end
 
 function lib:AddFrameSettings(frame, settings)
@@ -6460,6 +6480,7 @@ function lib:AddFrameSettings(frame, settings)
 	end
 	self:SetFrameSettingsLoader(frame, nil)
 	State.settingSheets[frame] = settings
+	Internal:MarkOpenFrameSettingsDirty(frame)
 end
 
 function lib:SetSettingsNavigationFactory(factory)
@@ -6498,6 +6519,7 @@ function lib:AddFrameSettingsButton(frame, data)
 		State.buttonSpecs[frame] = {}
 	end
 	table.insert(State.buttonSpecs[frame], data)
+	Internal:MarkOpenFrameSettingsDirty(frame)
 end
 
 function lib:ShowStandaloneSettingsDialog(frame, options)
