@@ -1,4 +1,4 @@
-local MODULE_MAJOR, MINOR = "LibEQOLNativeEditMode-1.0", 23000000
+local MODULE_MAJOR, MINOR = "LibEQOLNativeEditMode-1.0", 23000001
 local LibStub = _G.LibStub
 assert(LibStub, MODULE_MAJOR .. " requires LibStub")
 local C_Timer = _G.C_Timer
@@ -370,7 +370,6 @@ local CreateMinimalSliderFormatter = _G.CreateMinimalSliderFormatter
 local GetBuildInfo = _G.GetBuildInfo
 local PlaySound = _G.PlaySound
 local math = _G.math
-local EditModeMagnetismManager = _G.EditModeMagnetismManager
 local tostring = _G.tostring
 local type = _G.type
 local pairs = _G.pairs
@@ -798,266 +797,69 @@ local function isFrameAnchoredTo(frame, target, visited)
 	return false
 end
 
-local function ensureMagnetismAPI(frame, selection)
-	if frame._eqolHasMagnetismAPI or not EditModeMagnetismManager then
-		return
+-- Share visible selection geometry only while a drag is being evaluated.
+do
+	local event = "EditModeExternal.addMagneticFrames"
+	local function validRect(selection)
+		local left, bottom, width, height = selection:GetRect()
+		if issecretvalue and (issecretvalue(left) or issecretvalue(bottom) or issecretvalue(width) or issecretvalue(height)) then
+			return false
+		end
+		return left and bottom and width and height and width > 0 and height > 0
 	end
-	frame._eqolHasMagnetismAPI = true
-	frame.Selection = frame.Selection or selection
 
-	local SELECTION_PADDING = 2
+	local function scaledSides(selection)
+		local left, bottom, width, height = selection:GetRect()
+		local scale = selection:GetEffectiveScale() / UIParent:GetEffectiveScale()
+		return left * scale, (left + width) * scale, bottom * scale, (bottom + height) * scale
+	end
 
-	if not frame.GetScaledSelectionCenter then
-		function frame:GetScaledSelectionCenter()
-			local cx, cy = 0, 0
-			if self.Selection and self.Selection.GetCenter then
-				cx, cy = self.Selection:GetCenter()
+	local function scaledCenter(selection)
+		local left, right, bottom, top = scaledSides(selection)
+		return (left + right) / 2, (bottom + top) / 2
+	end
+
+	local function isLeft(selection, other)
+		local _, right = scaledSides(selection)
+		return right < other:GetScaledSelectionSides()
+	end
+
+	local function isAbove(selection, other)
+		local _, _, bottom = scaledSides(selection)
+		local _, _, _, top = other:GetScaledSelectionSides()
+		return bottom > top
+	end
+
+	local function addTargets(_, targets, moving)
+		if not lib.isEditing then return end
+		for frame, selection in pairs(State.selectionRegistry) do
+			if selection ~= moving and frame ~= moving and selection:IsVisible() and validRect(selection) then
+				targets[selection] = true
 			end
-			if not (cx and cy) and self.GetCenter then
-				cx, cy = self:GetCenter()
-			end
-			if not (cx and cy) then
-				cx, cy = 0, 0
-			end
-			local scale = self:GetScale() or 1
-			return cx * scale, cy * scale
 		end
 	end
 
-	if not frame.GetScaledCenter then
-		function frame:GetScaledCenter()
-			local cx, cy = self:GetCenter()
-			local scale = self:GetScale() or 1
-			return cx * scale, cy * scale
+	function Internal:EnableSharedSnapping(selection)
+		if not (EventRegistry and EventRegistry.TriggerEvent and EventRegistry.RegisterCallback) then return end
+		selection.HasValidSelectionRect = validRect
+		selection.GetScaledSelectionSides = scaledSides
+		selection.GetScaledSelectionCenter = scaledCenter
+		selection.IsToTheLeftOfFrame = isLeft
+		selection.IsAboveFrame = isAbove
+		if not self.magneticTargets then
+			self.magneticTargets = {}
+			EventRegistry:RegisterCallback(event, addTargets, self)
 		end
 	end
 
-	if not frame.GetScaledSelectionSides then
-		function frame:GetScaledSelectionSides()
-			local scale = self:GetScale() or 1
-			if self.Selection and self.Selection.GetRect then
-				local left, bottom, width, height = self.Selection:GetRect()
-				if left then
-					return left * scale, (left + width) * scale, bottom * scale, (bottom + height) * scale
-				end
-			end
-			local left, bottom, width, height = self:GetRect()
-			return (left or 0) * scale,
-				((left or 0) + (width or 0)) * scale,
-				(bottom or 0) * scale,
-				((bottom or 0) + (height or 0)) * scale
-		end
-	end
-
-	if not frame.GetLeftOffset then
-		function frame:GetLeftOffset()
-			if self.Selection and self.Selection.GetPoint then
-				return select(4, self.Selection:GetPoint(1)) - SELECTION_PADDING
-			end
-			return 0
-		end
-	end
-
-	if not frame.GetRightOffset then
-		function frame:GetRightOffset()
-			if self.Selection and self.Selection.GetPoint then
-				return select(4, self.Selection:GetPoint(2)) + SELECTION_PADDING
-			end
-			return 0
-		end
-	end
-
-	if not frame.GetTopOffset then
-		function frame:GetTopOffset()
-			if self.Selection and self.Selection.GetPoint then
-				return select(5, self.Selection:GetPoint(1)) + SELECTION_PADDING
-			end
-			return 0
-		end
-	end
-
-	if not frame.GetBottomOffset then
-		function frame:GetBottomOffset()
-			if self.Selection and self.Selection.GetPoint then
-				return select(5, self.Selection:GetPoint(2)) - SELECTION_PADDING
-			end
-			return 0
-		end
-	end
-
-	if not frame.GetSelectionOffset then
-		function frame:GetSelectionOffset(point, forYOffset)
-			local offset
-			if point == "LEFT" then
-				offset = self:GetLeftOffset()
-			elseif point == "RIGHT" then
-				offset = self:GetRightOffset()
-			elseif point == "TOP" then
-				offset = self:GetTopOffset()
-			elseif point == "BOTTOM" then
-				offset = self:GetBottomOffset()
-			elseif point == "TOPLEFT" then
-				offset = forYOffset and self:GetTopOffset() or self:GetLeftOffset()
-			elseif point == "TOPRIGHT" then
-				offset = forYOffset and self:GetTopOffset() or self:GetRightOffset()
-			elseif point == "BOTTOMLEFT" then
-				offset = forYOffset and self:GetBottomOffset() or self:GetLeftOffset()
-			elseif point == "BOTTOMRIGHT" then
-				offset = forYOffset and self:GetBottomOffset() or self:GetRightOffset()
-			else
-				local selectionCenterX, selectionCenterY = 0, 0
-				if self.Selection and self.Selection.GetCenter then
-					selectionCenterX, selectionCenterY = self.Selection:GetCenter()
-				end
-				if not (selectionCenterX and selectionCenterY) and self.GetCenter then
-					selectionCenterX, selectionCenterY = self:GetCenter()
-				end
-				if not (selectionCenterX and selectionCenterY) then
-					selectionCenterX, selectionCenterY = 0, 0
-				end
-				local centerX, centerY = 0, 0
-				if self.GetCenter then
-					centerX, centerY = self:GetCenter()
-				end
-				if not (centerX and centerY) then
-					centerX, centerY = 0, 0
-				end
-				if forYOffset then
-					offset = selectionCenterY - centerY
-				else
-					offset = selectionCenterX - centerX
-				end
-			end
-			return offset * (self:GetScale() or 1)
-		end
-	end
-
-	if not frame.GetCombinedSelectionOffset then
-		function frame:GetCombinedSelectionOffset(frameInfo, forYOffset)
-			local offset
-			if frameInfo.frame.Selection then
-				offset = -self:GetSelectionOffset(frameInfo.point, forYOffset)
-					+ frameInfo.frame:GetSelectionOffset(frameInfo.relativePoint, forYOffset)
-					+ frameInfo.offset
-			else
-				offset = -self:GetSelectionOffset(frameInfo.point, forYOffset) + frameInfo.offset
-			end
-			return offset / (self:GetScale() or 1)
-		end
-	end
-
-	if not frame.GetCombinedCenterOffset then
-		function frame:GetCombinedCenterOffset(otherFrame)
-			local centerX, centerY = self:GetScaledCenter()
-			local frameCenterX, frameCenterY
-			if otherFrame.GetScaledCenter then
-				frameCenterX, frameCenterY = otherFrame:GetScaledCenter()
-			else
-				frameCenterX, frameCenterY = otherFrame:GetCenter()
-			end
-			local scale = self:GetScale() or 1
-			return (centerX - frameCenterX) / scale, (centerY - frameCenterY) / scale
-		end
-	end
-
-	if not frame.GetSnapOffsets then
-		function frame:GetSnapOffsets(frameInfo)
-			local offsetX, offsetY
-			if frameInfo.isCornerSnap then
-				offsetX = self:GetCombinedSelectionOffset(frameInfo, false)
-				offsetY = self:GetCombinedSelectionOffset(frameInfo, true)
-			else
-				offsetX, offsetY = self:GetCombinedCenterOffset(frameInfo.frame)
-				if frameInfo.isHorizontal then
-					offsetX = self:GetCombinedSelectionOffset(frameInfo, false)
-				else
-					offsetY = self:GetCombinedSelectionOffset(frameInfo, true)
-				end
-			end
-			return offsetX, offsetY
-		end
-	end
-
-	if not frame.SnapToFrame then
-		function frame:SnapToFrame(frameInfo)
-			local offsetX, offsetY = self:GetSnapOffsets(frameInfo)
-			self:ClearAllPoints()
-			self:SetPoint(frameInfo.point, frameInfo.frame, frameInfo.relativePoint, offsetX, offsetY)
-		end
-	end
-
-	if not frame.IsFrameAnchoredToMe then
-		function frame:IsFrameAnchoredToMe(other)
-			return isFrameAnchoredTo(other, self)
-		end
-	end
-
-	if not frame.IsToTheLeftOfFrame then
-		function frame:IsToTheLeftOfFrame(other)
-			local _, myRight = self:GetScaledSelectionSides()
-			local otherLeft = select(1, other:GetScaledSelectionSides())
-			return myRight < otherLeft
-		end
-	end
-
-	if not frame.IsToTheRightOfFrame then
-		function frame:IsToTheRightOfFrame(other)
-			local myLeft = select(1, self:GetScaledSelectionSides())
-			local otherRight = select(2, other:GetScaledSelectionSides())
-			return myLeft > otherRight
-		end
-	end
-
-	if not frame.IsAboveFrame then
-		function frame:IsAboveFrame(other)
-			local _, _, myBottom, myTop = self:GetScaledSelectionSides()
-			local _, _, otherBottom, otherTop = other:GetScaledSelectionSides()
-			return myBottom > otherTop
-		end
-	end
-
-	if not frame.IsBelowFrame then
-		function frame:IsBelowFrame(other)
-			local _, _, myBottom, myTop = self:GetScaledSelectionSides()
-			local _, _, otherBottom, otherTop = other:GetScaledSelectionSides()
-			return myTop < otherBottom
-		end
-	end
-
-	if not frame.IsVerticallyAlignedWithFrame then
-		function frame:IsVerticallyAlignedWithFrame(other)
-			local _, _, myBottom, myTop = self:GetScaledSelectionSides()
-			local _, _, otherBottom, otherTop = other:GetScaledSelectionSides()
-			return (myTop >= otherBottom) and (myBottom <= otherTop)
-		end
-	end
-
-	if not frame.IsHorizontallyAlignedWithFrame then
-		function frame:IsHorizontallyAlignedWithFrame(other)
-			local myLeft, myRight = self:GetScaledSelectionSides()
-			local otherLeft, otherRight = other:GetScaledSelectionSides()
-			return (myRight >= otherLeft) and (myLeft <= otherRight)
-		end
-	end
-
-	if not frame.GetFrameMagneticEligibility then
-		function frame:GetFrameMagneticEligibility(systemFrame)
-			if systemFrame == self then
-				return nil
-			end
-			if self:IsFrameAnchoredToMe(systemFrame) then
-				return nil
-			end
-			local myLeft, myRight, myBottom, myTop = self:GetScaledSelectionSides()
-			local otherLeft, otherRight, otherBottom, otherTop = systemFrame:GetScaledSelectionSides()
-			local horizontalEligible = (myTop >= otherBottom)
-				and (myBottom <= otherTop)
-				and (myRight < otherLeft or myLeft > otherRight)
-			local verticalEligible = (myRight >= otherLeft)
-				and (myLeft <= otherRight)
-				and (myBottom > otherTop or myTop < otherBottom)
-			return horizontalEligible, verticalEligible
-		end
+	function Internal:CollectMagneticTargets(frame)
+		local targets = self.magneticTargets
+		local selection = State.selectionRegistry[frame]
+		if not targets or not selection or not validRect(selection) then return end
+		for target in pairs(targets) do targets[target] = nil end
+		EventRegistry:TriggerEvent(event, targets, selection)
+		targets[selection], targets[frame] = nil, nil
+		return targets, selection
 	end
 end
 
@@ -1317,14 +1119,6 @@ function Internal.EnsureManagerFrame()
 
 	function frame:IsSnapEnabled()
 		return Internal.snapEnabled and true or false
-	end
-
-	function frame:SetSnapPreviewFrame(previewFrame)
-		self.snapPreviewFrame = previewFrame
-	end
-
-	function frame:ClearSnapPreviewFrame()
-		self.snapPreviewFrame = nil
 	end
 
 	function frame:ClearSelectedSystem() end
@@ -4280,7 +4074,7 @@ function Internal.CreateNativeSelection(_, parent)
 	return selection
 end
 
-local function ensureNativeGridFrame()
+function Internal.ensureNativeGridFrame()
 	if Internal.gridFrame then
 		return Internal.gridFrame
 	end
@@ -4294,13 +4088,13 @@ local function ensureNativeGridFrame()
 	return grid
 end
 
-local function clearNativeGridLines(grid)
+function Internal.clearNativeGridLines(grid)
 	for _, line in ipairs(grid.lines) do
 		line:Hide()
 	end
 end
 
-local function acquireNativeGridLine(grid)
+function Internal.acquireNativeGridLine(grid)
 	for _, line in ipairs(grid.lines) do
 		if not line:IsShown() then
 			line:Show()
@@ -4313,8 +4107,8 @@ local function acquireNativeGridLine(grid)
 	return line
 end
 
-local function rebuildNativeGrid()
-	local grid = ensureNativeGridFrame()
+function Internal.rebuildNativeGrid()
+	local grid = Internal.ensureNativeGridFrame()
 	local gridSize = normalizePositive(Internal.gridSize, DEFAULT_NATIVE_GRID_SIZE)
 	local width = UIParent:GetWidth() or 0
 	local height = UIParent:GetHeight() or 0
@@ -4323,7 +4117,7 @@ local function rebuildNativeGrid()
 	end
 
 	grid:SetAllPoints(UIParent)
-	clearNativeGridLines(grid)
+	Internal.clearNativeGridLines(grid)
 
 	local centerX = width * 0.5
 	local centerY = height * 0.5
@@ -4332,7 +4126,7 @@ local function rebuildNativeGrid()
 
 	for i = 0, gridSize do
 		local x = i * stepX
-		local vertical = acquireNativeGridLine(grid)
+		local vertical = Internal.acquireNativeGridLine(grid)
 		vertical:SetWidth(1)
 		vertical:SetHeight(height)
 		vertical:ClearAllPoints()
@@ -4346,7 +4140,7 @@ local function rebuildNativeGrid()
 
 	for i = 0, gridSize do
 		local y = i * stepY
-		local horizontal = acquireNativeGridLine(grid)
+		local horizontal = Internal.acquireNativeGridLine(grid)
 		horizontal:SetWidth(width)
 		horizontal:SetHeight(1)
 		horizontal:ClearAllPoints()
@@ -4366,7 +4160,7 @@ function Internal:UpdateGridVisibility()
 		end
 		return
 	end
-	rebuildNativeGrid()
+	Internal.rebuildNativeGrid()
 	if self.gridFrame then
 		self.gridFrame:SetShown(lib.isEditing)
 	end
@@ -4484,24 +4278,33 @@ local function getSnapLineCandidates(frame)
 		end
 	end
 
-	for other, otherSelection in pairs(State.selectionRegistry) do
-		local canUse = false
-		if other ~= frame then
-			if other and other.IsVisible and other:IsVisible() then
-				canUse = true
-			elseif otherSelection and otherSelection.IsVisible and otherSelection:IsVisible() then
-				canUse = true
+	local function addLines(left, right, bottom, top)
+		verticalLines[#verticalLines + 1] = left
+		verticalLines[#verticalLines + 1] = right
+		verticalLines[#verticalLines + 1] = (left + right) * 0.5
+		horizontalLines[#horizontalLines + 1] = bottom
+		horizontalLines[#horizontalLines + 1] = top
+		horizontalLines[#horizontalLines + 1] = (bottom + top) * 0.5
+	end
+
+	local targets = Internal:CollectMagneticTargets(frame)
+	if targets then
+		for target in pairs(targets) do
+			if target.GetScaledSelectionSides and target.IsVisible and target:IsVisible()
+				and (not target.HasValidSelectionRect or target:HasValidSelectionRect())
+				and not isFrameAnchoredTo(target, frame) then
+				addLines(target:GetScaledSelectionSides())
 			end
+			targets[target] = nil
 		end
-		if canUse then
-			local left, right, top, bottom = other:GetLeft(), other:GetRight(), other:GetTop(), other:GetBottom()
-			if left and right and top and bottom then
-				verticalLines[#verticalLines + 1] = left
-				verticalLines[#verticalLines + 1] = right
-				verticalLines[#verticalLines + 1] = (left + right) * 0.5
-				horizontalLines[#horizontalLines + 1] = bottom
-				horizontalLines[#horizontalLines + 1] = top
-				horizontalLines[#horizontalLines + 1] = (bottom + top) * 0.5
+	else
+		for other, selection in pairs(State.selectionRegistry) do
+			if other ~= frame and (other:IsVisible() or selection:IsVisible()) then
+				local left, right, bottom, top = other:GetLeft(), other:GetRight(), other:GetBottom(), other:GetTop()
+				if left and right and bottom and top then
+					local scale = other:GetEffectiveScale() / UIParent:GetEffectiveScale()
+					addLines(left * scale, right * scale, bottom * scale, top * scale)
+				end
 			end
 		end
 	end
@@ -4515,6 +4318,8 @@ local function computeSnapDelta(frame)
 		return 0, 0
 	end
 
+	local scale = frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+	left, right, bottom, top = left * scale, right * scale, bottom * scale, top * scale
 	local centerX = (left + right) * 0.5
 	local centerY = (bottom + top) * 0.5
 	local verticalLines, horizontalLines = getSnapLineCandidates(frame)
@@ -4587,13 +4392,8 @@ local function applyNativeMagnetism(frame)
 	if math.abs(dx) < 0.001 and math.abs(dy) < 0.001 then
 		return
 	end
-	local point, relativeTo, relativePoint, x, y = frame:GetPoint(1)
-	if not point then
-		point, relativePoint, x, y = "CENTER", "CENTER", 0, 0
-	end
-	local scale = frame:GetScale() or 1
-	frame:ClearAllPoints()
-	frame:SetPoint(point, relativeTo or UIParent, relativePoint or point, (x or 0) + (dx / scale), (y or 0) + (dy / scale))
+	local scale = UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
+	frame:AdjustPointsOffset(dx * scale, dy * scale)
 end
 
 local function updateNativeSnapGuides(frame)
@@ -4603,12 +4403,6 @@ local function updateNativeSnapGuides(frame)
 	end
 	local _, _, snapLineX, snapLineY = computeSnapDelta(frame)
 	showNativeSnapGuides(snapLineX, snapLineY)
-end
-
-EditModeMagnetismManager = EditModeMagnetismManager or {}
-_G.EditModeMagnetismManager = EditModeMagnetismManager
-function EditModeMagnetismManager:ApplyMagnetism(systemFrame)
-	applyNativeMagnetism(systemFrame)
 end
 
 local function setPropagateKeyboardInputSafe(frame, propagate)
@@ -4757,9 +4551,6 @@ local function beginSelectionDrag(self)
 	if Internal.UpdateGridVisibility then
 		Internal:UpdateGridVisibility()
 	end
-	if EditModeManagerFrame and EditModeManagerFrame.SetSnapPreviewFrame then
-		EditModeManagerFrame:SetSnapPreviewFrame(self.parent)
-	end
 end
 
 local function finishSelectionDrag(self)
@@ -4767,9 +4558,6 @@ local function finishSelectionDrag(self)
 	self:SetScript("OnUpdate", nil)
 	hideNativeSnapGuides()
 	parent:StopMovingOrSizing()
-	if EditModeManagerFrame and EditModeManagerFrame.ClearSnapPreviewFrame then
-		EditModeManagerFrame:ClearSnapPreviewFrame()
-	end
 	if isInCombat() then
 		return
 	end
@@ -4777,7 +4565,7 @@ local function finishSelectionDrag(self)
 		return
 	end
 	if EditModeManagerFrame and EditModeManagerFrame.IsSnapEnabled and EditModeManagerFrame:IsSnapEnabled() then
-		EditModeMagnetismManager:ApplyMagnetism(parent)
+		applyNativeMagnetism(parent)
 	end
 	local point, x, y = deriveAnchorAndOffset(parent)
 	if not point then
@@ -4786,6 +4574,13 @@ local function finishSelectionDrag(self)
 	parent:ClearAllPoints()
 	parent:SetPoint(point, x, y)
 	Internal:TriggerCallback(parent, point, roundOffset(x), roundOffset(y))
+end
+
+-- Upgrade selections registered before this copy won the public version check.
+for _, selection in pairs(State.selectionRegistry) do
+	Internal:EnableSharedSnapping(selection)
+	selection:SetScript("OnDragStart", beginSelectionDrag)
+	selection:SetScript("OnDragStop", finishSelectionDrag)
 end
 
 -- Overlap chooser ---------------------------------------------------------------
@@ -5059,7 +4854,8 @@ function lib:AddFrame(frame, callback, default)
 	updateSelectionKeyboard(selection)
 	selection:Hide()
 
-	ensureMagnetismAPI(frame, selection)
+	frame.Selection = frame.Selection or selection
+	Internal:EnableSharedSnapping(selection)
 
 	selection.labelHidden = false
 	selection.overlayHidden = false

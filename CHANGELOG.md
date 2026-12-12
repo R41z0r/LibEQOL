@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+Added:
+
+- Edit Mode: Snap to visible frames shared by other addons. Moving a frame saves its own position without linking it to the target.
+
 Fixed:
 
 - Edit Mode: Keep an open settings dialog in place when opening the same frame through the API.
