@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+Added:
+
+- Edit Mode: Drag rows to reorder items with the new `SortableList` control.
+
 Fixed:
 
 - Edit Mode: Match Blizzard's spacing when snapping to grid lines and other frames at different scales. Preserve the snapped position when restoring a layout.

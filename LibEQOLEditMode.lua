@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000013
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26001000
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -520,6 +520,7 @@ lib.SettingType.CheckboxColor = "CheckboxColor"
 lib.SettingType.DropdownColor = "DropdownColor"
 lib.SettingType.MultiDropdown = "MultiDropdown"
 lib.SettingType.Divider = "Divider"
+lib.SettingType.SortableList = "SortableList"
 lib.SettingType.Collapsible = "Collapsible"
 lib.SettingType.Input = "Input"
 lib.SettingType.SoundDropdown = "SoundDropdown"
@@ -4802,6 +4803,194 @@ local function buildCollapsible()
 	end
 end
 
+local function buildSortableList()
+	local height = 32
+	local function decorate(frame)
+		local bg = frame:CreateTexture(nil, "BACKGROUND")
+		bg:SetPoint("TOPLEFT", 0, -1)
+		bg:SetPoint("BOTTOMRIGHT", 0, 1)
+		bg:SetColorTexture(0.13, 0.14, 0.16, 0.78)
+		frame.background = bg
+		for x = 11, 15, 4 do
+			for y = -5, 5, 5 do
+				local dot = frame:CreateTexture(nil, "ARTWORK")
+				dot:SetColorTexture(0.8, 0.78, 0.7, 0.8)
+				dot:SetSize(2, 2)
+				dot:SetPoint("LEFT", x, y)
+			end
+		end
+		local text = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
+		text:SetPoint("LEFT", 29, 0)
+		text:SetPoint("RIGHT", -10, 0)
+		text:SetJustifyH("LEFT")
+		text:SetWordWrap(false)
+		frame.text = text
+	end
+
+	local function showGhost(row)
+		local ghost = row.ghost
+		if not ghost then
+			ghost = CreateFrame("Frame", nil, UIParent)
+			ghost:SetFrameStrata("TOOLTIP")
+			ghost:SetClampedToScreen(true)
+			ghost:EnableMouse(false)
+			decorate(ghost)
+			ghost.background:SetColorTexture(0.07, 0.075, 0.09, 0.96)
+			ghost.text:SetTextColor(1, 0.82, 0.36)
+			row.ghost = ghost
+		end
+		ghost.text:SetText(row.labels[row.keys[row.from]])
+		local measure = ghost.text.GetUnboundedStringWidth or ghost.text.GetStringWidth
+		ghost:SetSize(math.min(row:GetWidth(), measure(ghost.text) + 46), height)
+		ghost:Show()
+	end
+
+	local function paint(row, target)
+		local from = row.from
+		for i, key in ipairs(row.keys) do
+			local button = row.buttons[i]
+			if target and i >= from and i < target then key = row.keys[i + 1] end
+			if target and i <= from and i > target then key = row.keys[i - 1] end
+			local gap = i == (target or from)
+			button.text:SetText(gap and "" or row.labels[key])
+			button.marker:SetShown(i == target)
+			if i == target then
+				button.background:SetColorTexture(1, 0.72, 0.18, 0.14)
+			else
+				button.background:SetColorTexture(0.13, 0.14, 0.16, gap and 0.3 or 0.78)
+			end
+		end
+		row.target = target
+	end
+
+	local function cancel(row)
+		if not row.from then return end
+		row:SetScript("OnUpdate", nil)
+		row.ghost:Hide()
+		row.from, row.token = nil, nil
+		paint(row)
+		for i = 1, #row.keys do
+			local button = row.buttons[i]
+			Util:ApplyTooltip(button, button, row.setting.tooltip)
+		end
+	end
+
+	local function update(row)
+		if not Internal:IsSettingsRowCurrent(row.token) or isInCombat() then
+			cancel(row)
+			return
+		end
+		local x, y = GetCursorPosition()
+		local scale = UIParent:GetEffectiveScale()
+		row.ghost:ClearAllPoints()
+		row.ghost:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale + 14, y / scale - 10)
+		local target
+		for i = 1, #row.keys do
+			if row.buttons[i]:IsMouseOver() then target = i; break end
+		end
+		if target ~= row.target then paint(row, target) end
+	end
+
+	local function start(button)
+		local row = button:GetParent()
+		if not row.enabled or isInCombat() or #row.keys < 2 then return end
+		local token = Internal.settingsMouseOwners and Internal.settingsMouseOwners.LeftButton
+		if token and (token.row ~= row or token.discard or not Internal:IsSettingsRowCurrent(token)) then return end
+		row.from, row.token = button.index, token or Internal:CaptureSettingsRow(row)
+		if GameTooltip and GameTooltip:IsOwned(button) then GameTooltip:Hide() end
+		for i = 1, #row.keys do Util:ApplyTooltip(row.buttons[i], row.buttons[i], nil) end
+		showGhost(row)
+		paint(row, button.index)
+		row:SetScript("OnUpdate", update)
+		update(row)
+	end
+
+	local function stop(button)
+		local row = button:GetParent()
+		if row.from ~= button.index then return end
+		update(row)
+		local from, target, token = row.from, row.target, row.token
+		cancel(row)
+		if not target or from == target or not row:IsVisible() then return end
+		local data, name, index = row.setting, lib.activeLayoutName, lib:GetActiveLayoutIndex()
+		if not evaluateVisibility(data, name, index) then return end
+		if data.isEnabled and data.isEnabled(name, index) == false then return end
+		if data.disabled and data.disabled(name, index) then return end
+		local current = data.get(name, index)
+		if not Internal:IsSettingsRowCurrent(token) or #current ~= #row.keys then return end
+		local keys = {}
+		for i, key in ipairs(row.keys) do
+			if current[i] ~= key then return end
+			keys[i] = key
+		end
+		table.insert(keys, target, table.remove(keys, from))
+		data.set(name, keys, index)
+		if Internal:IsSettingsRowCurrent(token) then row:Setup(data, row.selection) end
+	end
+
+	local function createButton(row, i)
+		local button = CreateFrame("Button", nil, row)
+		button.index = i
+		button:SetPoint("TOPLEFT", row, "TOPLEFT", 0, -(i - 1) * height)
+		button:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -(i - 1) * height)
+		button:SetHeight(height)
+		decorate(button)
+		local hover = button:CreateTexture(nil, "HIGHLIGHT")
+		hover:SetAllPoints(button.background)
+		hover:SetColorTexture(1, 0.86, 0.5, 0.09)
+		local marker = button:CreateTexture(nil, "ARTWORK")
+		marker:SetPoint("TOPLEFT", 0, -1)
+		marker:SetPoint("BOTTOMLEFT", 0, 1)
+		marker:SetWidth(2)
+		marker:SetColorTexture(1, 0.77, 0.23, 0.95)
+		button.marker = marker
+		button:RegisterForDrag("LeftButton")
+		button:SetScript("OnDragStart", start)
+		button:SetScript("OnDragStop", stop)
+		return button
+	end
+
+	return function()
+		local row = CreateFrame("Frame", nil, UIParent)
+		row.buttons, row.enabled = {}, true
+		row:SetScript("OnHide", cancel)
+		function row:SetEnabled(enabled)
+			if not enabled then cancel(self) end
+			self.enabled = enabled
+			for i = 1, #self.keys do
+				self.buttons[i]:SetEnabled(enabled and #self.keys > 1)
+				self.buttons[i]:SetAlpha(enabled and 1 or 0.45)
+			end
+		end
+		function row:Setup(data, selection)
+			cancel(self)
+			self.setting, self.selection = data, selection
+			self.labels, self.keys = {}, {}
+			for _, item in ipairs(data.items) do self.labels[item.key] = item.label end
+			for i, key in ipairs(data.get(lib.activeLayoutName, lib:GetActiveLayoutIndex())) do
+				self.keys[i] = key
+				local button = self.buttons[i] or createButton(self, i)
+				self.buttons[i] = button
+				Util:ApplyTooltip(button, button, data.tooltip)
+				button:Show()
+			end
+			for i = #self.keys + 1, #self.buttons do self.buttons[i]:Hide() end
+			self.fixedHeight = math.max(1, #self.keys * height)
+			self:SetHeight(self.fixedHeight)
+			self:SetEnabled(self.enabled)
+			paint(self)
+		end
+		return row
+	end, function(_, row)
+		cancel(row)
+		row:Hide()
+		for _, button in ipairs(row.buttons) do Util:ApplyTooltip(button, button, nil) end
+		row.setting, row.selection, row.labels, row.keys = nil, nil, nil, nil
+		row.layoutIndex, row.fixedWidth, row.fixedHeight, row.ignoreInLayout = nil, nil, nil, nil
+		row.enabled = true
+	end
+end
+
 local function buildButton()
 	return function()
 		return CreateFrame("Button", nil, UIParent, "EditModeSystemSettingsDialogExtraButtonTemplate")
@@ -4825,6 +5014,7 @@ local builders = {
 	[lib.SettingType.CheckboxColor] = buildCheckboxColor,
 	[lib.SettingType.DropdownColor] = buildDropdownColor,
 	[lib.SettingType.Divider] = buildDivider,
+	[lib.SettingType.SortableList] = buildSortableList,
 	[lib.SettingType.Collapsible] = buildCollapsible,
 	[lib.SettingType.Action] = function()
 		return function()
