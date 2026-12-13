@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+Fixed:
+
+- Edit Mode: Match Blizzard's spacing when snapping to grid lines and other frames at different scales. Preserve the snapped position when restoring a layout.
+
 ## [27] - 2026-12-12
 
 Added:

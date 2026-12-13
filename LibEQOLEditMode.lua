@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000012
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26000013
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -964,12 +964,18 @@ do
 		return infos, selection
 	end
 
+	-- Match EditModeSystemMixin's SELECTION_PADDING on both selections.
+	-- Keep the raw bounds for candidate lookup and preview lines.
+	local SELECTION_PADDING = 2
 	local function pointXY(frame, point)
 		local left, right, bottom, top
 		if frame == UIParent then
 			left, bottom, right, top = 0, 0, frame:GetWidth(), frame:GetHeight()
 		else
 			left, right, bottom, top = frame:GetScaledSelectionSides()
+			local padding = SELECTION_PADDING * frame:GetEffectiveScale() / UIParent:GetEffectiveScale()
+			left, right = left - padding, right + padding
+			bottom, top = bottom - padding, top + padding
 		end
 		local x = point:find("LEFT") and left or point:find("RIGHT") and right or (left + right) / 2
 		local y = point:find("BOTTOM") and bottom or point:find("TOP") and top or (bottom + top) / 2
@@ -988,6 +994,7 @@ do
 		end
 		local scale = UIParent:GetEffectiveScale() / frame:GetEffectiveScale()
 		frame:AdjustPointsOffset(dx * scale, dy * scale)
+		return true
 	end
 
 	local function updatePreview(driver)
@@ -6263,16 +6270,18 @@ local function finishSelectionDrag(self)
 		end
 		return
 	end
-	if Internal.sharedSnapEnabled then
-		Internal:ApplySharedSnap(parent)
-	end
+	local snapped = Internal.sharedSnapEnabled and Internal:ApplySharedSnap(parent)
 	local point, x, y = deriveAnchorAndOffset(parent)
 	if not point then
 		return
 	end
 	parent:ClearAllPoints()
 	parent:SetPoint(point, x, y)
-	Internal:TriggerCallback(parent, point, roundOffset(x), roundOffset(y))
+	-- Rounding scaled snap offsets would move the frame when the layout reloads.
+	if not snapped then
+		x, y = roundOffset(x), roundOffset(y)
+	end
+	Internal:TriggerCallback(parent, point, x, y)
 end
 
 -- Overlap chooser ---------------------------------------------------------------
