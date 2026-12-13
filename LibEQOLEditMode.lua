@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26001000
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26002000
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -4809,22 +4809,60 @@ local function buildSortableList()
 		local bg = frame:CreateTexture(nil, "BACKGROUND")
 		bg:SetPoint("TOPLEFT", 0, -1)
 		bg:SetPoint("BOTTOMRIGHT", 0, 1)
-		bg:SetColorTexture(0.13, 0.14, 0.16, 0.78)
+		bg:SetColorTexture(0.095, 0.085, 0.065, 0.85)
 		frame.background = bg
-		for x = 11, 15, 4 do
-			for y = -5, 5, 5 do
-				local dot = frame:CreateTexture(nil, "ARTWORK")
-				dot:SetColorTexture(0.8, 0.78, 0.7, 0.8)
-				dot:SetSize(2, 2)
-				dot:SetPoint("LEFT", x, y)
-			end
-		end
 		local text = frame:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-		text:SetPoint("LEFT", 29, 0)
+		text:SetPoint("LEFT", 10, 0)
 		text:SetPoint("RIGHT", -10, 0)
 		text:SetJustifyH("LEFT")
 		text:SetWordWrap(false)
 		frame.text = text
+	end
+
+	-- Draw the card outline locally. The character selection templates only exist at login.
+	local function outline(frame, r, g, b)
+		for _, edge in ipairs({ "TOP", "BOTTOM", "LEFT", "RIGHT" }) do
+			local line = frame:CreateTexture(nil, "OVERLAY")
+			line:SetColorTexture(r, g, b, 0.9)
+			if edge == "TOP" or edge == "BOTTOM" then
+				line:SetPoint(edge .. "LEFT", 0, 0)
+				line:SetPoint(edge .. "RIGHT", 0, 0)
+				line:SetHeight(1)
+			else
+				line:SetPoint("TOP" .. edge, 0, 0)
+				line:SetPoint("BOTTOM" .. edge, 0, 0)
+				line:SetWidth(1)
+			end
+		end
+	end
+
+	local function showDestination(row, target, swap)
+		if not target and not row.destination then return end
+		if not row.destination then
+			local frame = CreateFrame("Frame", nil, row)
+			outline(frame, 0.43, 0.95, 0.21)
+			local tint = frame:CreateTexture(nil, "BACKGROUND")
+			tint:SetAllPoints(frame)
+			tint:SetColorTexture(0.35, 0.9, 0.12, 0.13)
+			row.destination = frame
+		end
+		local frame = row.destination
+		frame:ClearAllPoints()
+		frame:SetShown(target ~= nil)
+		if not target then return end
+		local button = row.buttons[target]
+		-- The scroll viewport clips any border outside the row.
+		frame:SetFrameLevel(button:GetFrameLevel() + 1)
+		if swap then
+			frame:SetPoint("TOPLEFT", button, "TOPLEFT", 0, 0)
+			frame:SetPoint("TOPRIGHT", button, "TOPRIGHT", 0, 0)
+			frame:SetHeight(height)
+		else
+			local edge = target < row.from and "TOP" or "BOTTOM"
+			frame:SetPoint("TOPLEFT", button, edge .. "LEFT", 0, 1)
+			frame:SetPoint("TOPRIGHT", button, edge .. "RIGHT", 0, 1)
+			frame:SetHeight(2)
+		end
 	end
 
 	local function showGhost(row)
@@ -4835,37 +4873,41 @@ local function buildSortableList()
 			ghost:SetClampedToScreen(true)
 			ghost:EnableMouse(false)
 			decorate(ghost)
-			ghost.background:SetColorTexture(0.07, 0.075, 0.09, 0.96)
+			outline(ghost, 0.78, 0.72, 0.56)
+			ghost.background:SetColorTexture(0.065, 0.055, 0.035, 0.78)
 			ghost.text:SetTextColor(1, 0.82, 0.36)
 			row.ghost = ghost
 		end
 		ghost.text:SetText(row.labels[row.keys[row.from]])
-		local measure = ghost.text.GetUnboundedStringWidth or ghost.text.GetStringWidth
-		ghost:SetSize(math.min(row:GetWidth(), measure(ghost.text) + 46), height)
+		ghost:SetScale(row:GetEffectiveScale() / UIParent:GetEffectiveScale())
+		ghost:SetSize(row:GetWidth(), height)
 		ghost:Show()
 	end
 
-	local function paint(row, target)
-		local from = row.from
-		for i, key in ipairs(row.keys) do
-			local button = row.buttons[i]
-			if target and i >= from and i < target then key = row.keys[i + 1] end
-			if target and i <= from and i > target then key = row.keys[i - 1] end
-			local gap = i == (target or from)
-			button.text:SetText(gap and "" or row.labels[key])
-			button.marker:SetShown(i == target)
-			if i == target then
-				button.background:SetColorTexture(1, 0.72, 0.18, 0.14)
-			else
-				button.background:SetColorTexture(0.13, 0.14, 0.16, gap and 0.3 or 0.78)
-			end
+	local function paint(row, target, swap)
+		for i = 1, #row.keys do
+			local dim = i == row.from or (swap and i == target)
+			row.buttons[i]:SetAlpha(dim and 0.4 or (row.enabled and 1 or 0.45))
 		end
-		row.target = target
+		showDestination(row, target, swap)
+		row.target, row.swap = target, swap
 	end
 
 	local function cancel(row)
+		row.grabX, row.grabY = nil, nil
 		if not row.from then return end
+		-- OnDragStop can finish a drag without the shared OnMouseUp hook.
+		-- Release this press before Setup advances the pooled row version.
+		local owners = Internal.settingsMouseOwners
+		local owner = owners and owners.LeftButton
+		if owner and owner.row == row and owner.version == row.token.version and not owner.discard then
+			owners.LeftButton = nil
+		end
 		row:SetScript("OnUpdate", nil)
+		if row.pressX then
+			row.pressX, row.pressY, row.from, row.token = nil, nil, nil, nil
+			return
+		end
 		row.ghost:Hide()
 		row.from, row.token = nil, nil
 		paint(row)
@@ -4881,35 +4923,65 @@ local function buildSortableList()
 			return
 		end
 		local x, y = GetCursorPosition()
-		local scale = UIParent:GetEffectiveScale()
+		-- Respond to small movements before the client's drag event, but ignore click jitter.
+		if row.pressX then
+			local dx, dy = x - row.pressX, y - row.pressY
+			if dx * dx + dy * dy < 4 then return end
+			row.pressX, row.pressY = nil, nil
+			local button = row.buttons[row.from]
+			if GameTooltip and GameTooltip:IsOwned(button) then GameTooltip:Hide() end
+			for i = 1, #row.keys do Util:ApplyTooltip(row.buttons[i], row.buttons[i], nil) end
+			showGhost(row)
+			paint(row)
+		end
+		local scale = row.ghost:GetEffectiveScale()
 		row.ghost:ClearAllPoints()
-		row.ghost:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", x / scale + 14, y / scale - 10)
+		row.ghost:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (x + row.grabX) / scale, (y + row.grabY) / scale)
 		local target
 		for i = 1, #row.keys do
 			if row.buttons[i]:IsMouseOver() then target = i; break end
 		end
-		if target ~= row.target then paint(row, target) end
+		local swap
+		if target then
+			local hovered = target
+			local offset = row.buttons[target]:GetTop() - y / row:GetEffectiveScale()
+			-- The middle swaps rows. The outer quarters insert before or after.
+			if offset < height / 4 or offset > height * 0.75 then
+				if offset > height * 0.75 then target = target + 1 end
+				if target > row.from then target = target - 1 end
+			else
+				swap = true
+			end
+			-- Inserting next to the source would be a no-op. Let the adjacent row accept the swap.
+			if hovered == row.from then
+				target, swap = nil, nil
+			elseif target == row.from then
+				target, swap = hovered, true
+			end
+		end
+		if target ~= row.target or swap ~= row.swap then paint(row, target, swap) end
 	end
 
-	local function start(button)
+	local function start(button, mouse)
 		local row = button:GetParent()
+		if mouse ~= "LeftButton" or row.from then return end
 		if not row.enabled or isInCombat() or #row.keys < 2 then return end
 		local token = Internal.settingsMouseOwners and Internal.settingsMouseOwners.LeftButton
 		if token and (token.row ~= row or token.discard or not Internal:IsSettingsRowCurrent(token)) then return end
 		row.from, row.token = button.index, token or Internal:CaptureSettingsRow(row)
-		if GameTooltip and GameTooltip:IsOwned(button) then GameTooltip:Hide() end
-		for i = 1, #row.keys do Util:ApplyTooltip(row.buttons[i], row.buttons[i], nil) end
-		showGhost(row)
-		paint(row, button.index)
+		row.pressX, row.pressY = GetCursorPosition()
+		local scale = button:GetEffectiveScale()
+		row.grabX = button:GetLeft() * scale - row.pressX
+		row.grabY = button:GetTop() * scale - row.pressY
 		row:SetScript("OnUpdate", update)
-		update(row)
 	end
 
-	local function stop(button)
+	local function stop(button, mouse)
+		if mouse and mouse ~= "LeftButton" then return end
 		local row = button:GetParent()
 		if row.from ~= button.index then return end
 		update(row)
-		local from, target, token = row.from, row.target, row.token
+		local from, target, token, swap = row.from, row.target, row.token, row.swap
 		cancel(row)
 		if not target or from == target or not row:IsVisible() then return end
 		local data, name, index = row.setting, lib.activeLayoutName, lib:GetActiveLayoutIndex()
@@ -4923,7 +4995,11 @@ local function buildSortableList()
 			if current[i] ~= key then return end
 			keys[i] = key
 		end
-		table.insert(keys, target, table.remove(keys, from))
+		if swap then
+			keys[from], keys[target] = keys[target], keys[from]
+		else
+			table.insert(keys, target, table.remove(keys, from))
+		end
 		data.set(name, keys, index)
 		if Internal:IsSettingsRowCurrent(token) then row:Setup(data, row.selection) end
 	end
@@ -4935,17 +5011,13 @@ local function buildSortableList()
 		button:SetPoint("TOPRIGHT", row, "TOPRIGHT", 0, -(i - 1) * height)
 		button:SetHeight(height)
 		decorate(button)
+		outline(button, 0.26, 0.23, 0.18)
 		local hover = button:CreateTexture(nil, "HIGHLIGHT")
 		hover:SetAllPoints(button.background)
 		hover:SetColorTexture(1, 0.86, 0.5, 0.09)
-		local marker = button:CreateTexture(nil, "ARTWORK")
-		marker:SetPoint("TOPLEFT", 0, -1)
-		marker:SetPoint("BOTTOMLEFT", 0, 1)
-		marker:SetWidth(2)
-		marker:SetColorTexture(1, 0.77, 0.23, 0.95)
-		button.marker = marker
 		button:RegisterForDrag("LeftButton")
-		button:SetScript("OnDragStart", start)
+		button:SetScript("OnMouseDown", start)
+		button:SetScript("OnMouseUp", stop)
 		button:SetScript("OnDragStop", stop)
 		return button
 	end
@@ -4971,6 +5043,7 @@ local function buildSortableList()
 				self.keys[i] = key
 				local button = self.buttons[i] or createButton(self, i)
 				self.buttons[i] = button
+				button.text:SetText(self.labels[key])
 				Util:ApplyTooltip(button, button, data.tooltip)
 				button:Show()
 			end
@@ -4978,7 +5051,6 @@ local function buildSortableList()
 			self.fixedHeight = math.max(1, #self.keys * height)
 			self:SetHeight(self.fixedHeight)
 			self:SetEnabled(self.enabled)
-			paint(self)
 		end
 		return row
 	end, function(_, row)

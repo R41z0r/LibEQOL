@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+Changed:
+
+- Edit Mode: Sortable lists now follow character selection drag behavior. Drop on a row to swap or between rows to insert.
+
+Fixed:
+
+- Edit Mode: Keep the full green outline visible when dragging over a sortable list row.
+- Edit Mode: Start another drag immediately after dropping a sortable list item.
+
 ## [28] - 2026-12-13
 
 Added:
