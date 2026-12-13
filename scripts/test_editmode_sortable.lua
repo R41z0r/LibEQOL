@@ -27,7 +27,7 @@ function Frame:GetWidth() return 360 end
 function Frame:SetPoint(_, _, _, x, y) self.x, self.y = x, y end
 local cursor = 100
 UIParent = { GetEffectiveScale = function() return 0.5 end }
-GetCursorPosition = function() return cursor, 150 end
+_G.GetCursorPosition = function() return cursor, 150 end
 function CreateFrame(_, _, parent) return setmetatable({parent = parent}, Frame) end
 
 local addon = { _loadPrivateLibEQOLEditMode = true }

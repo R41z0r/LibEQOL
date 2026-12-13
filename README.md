@@ -96,6 +96,10 @@ EditMode:RegisterCallback("layout", function(layoutName)
 end)
 ```
 
+## Sortable lists in Edit Mode (version 28)
+
+Use `EditMode.SettingType.SortableList` to let players reorder rows by dragging. The label follows the cursor and a gold marker shows the drop position. See the [Sortable List example](https://github.com/R41z0r/LibEQOL/wiki/sortable-list) for item keys, saved order and reset behavior.
+
 ## Cross-addon Edit Mode (version 27)
 
 Public LibStub and private embeds of `LibEQOLEditMode` work together in Blizzard Edit Mode. The optional native manager runs separately.
