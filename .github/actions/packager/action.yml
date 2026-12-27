@@ -5,7 +5,16 @@ runs:
   steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       with:
-        repository: BigWigsMods/packager
-        ref: 01e8631a69c69d7654c788d152630d5fed9e3812 # v2
+        repository: R41z0r/packager
+        ref: refs/tags/eqol-2026.12.27.2
         path: .packager
         persist-credentials: false
+    - name: Verify packager tag points to the reviewed commit
+      shell: bash
+      run: |
+        expected=214797f5f42207f44b01586c8f181442e2f0668d
+        actual=$(git -C .packager rev-parse HEAD)
+        if [[ "$actual" != "$expected" ]]; then
+          echo "::error::Packager tag resolved to $actual, expected $expected"
+          exit 1
+        fi
