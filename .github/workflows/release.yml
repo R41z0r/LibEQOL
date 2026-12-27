@@ -1,52 +1,59 @@
-name: CI
-
+name: Publish LibEQOL
 on:
   push:
-    tags:
-      - "*"
-
+    tags: ['[0-9]*']
+permissions:
+  contents: read
+concurrency:
+  group: publish-libeqol
+  cancel-in-progress: false
 jobs:
   build:
+    if: github.event.created && !github.event.deleted
     runs-on: ubuntu-latest
-
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
-
-      - name: Setup Python (for version bump script)
-        uses: actions/setup-python@v4
+          persist-credentials: false
+      - uses: ./.github/actions/check
         with:
-          python-version: '3.x'
-
-      - name: Hack around https://github.com/actions/checkout/issues/290
-        run: |
-          git fetch --tags --force
-
-      - name: Bump SettingsLib composite version (patch)
-        run: python3 scripts/bump_settings_version.py
-
-      - name: Bump EditMode composite version (patch)
-        run: python3 scripts/bump_editmode_version.py
-
-      - name: Show bumped SettingsLib version
-        run: |
-          echo "Settings version JSON:"
-          cat scripts/settings-version.json
-          echo "EditMode version JSON:"
-          cat scripts/editmode-version.json
-
-      - name: Install and run Luacheck
-        uses: nebularg/actions-luacheck@v1
+          tag: ${{ github.ref_name }}
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          args: "--no-color -q"
-          annotate: warning
+          name: verified-package
+          path: .release/*.zip
+          if-no-files-found: error
+          include-hidden-files: true
 
-      - name: Create Package and release
-        uses: BigWigsMods/packager@v2
-        # run: ./.release/release.sh
+  publish:
+    needs: build
+    permissions:
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: verified-package
+          path: ${{ runner.temp }}/verified
+      - uses: ./.github/actions/packager
+      - name: Validate artifact and prepare upload
+        run: |
+          python3 -B scripts/package.py "$RUNNER_TEMP/verified/LibEQOL-$GITHUB_REF_NAME.zip" "$GITHUB_REF_NAME"
+          python3 -B scripts/prepare_upload.py .packager/release.sh
+      - name: Publish the verified archive
         env:
+          CF_API_TOKEN: ${{ secrets.CURSE_API_TOKEN }}
+          GH_API_TOKEN: ${{ github.token }}
           WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
-          CF_API_KEY: ${{ secrets.CURSE_API_TOKEN }}
-          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
           WOWI_API_TOKEN: ${{ secrets.WOWI }}
+        run: |
+          : "${CF_API_TOKEN:?Missing CURSE_API_TOKEN}"
+          export VERIFIED_ZIP="$RUNNER_TEMP/verified/LibEQOL-$GITHUB_REF_NAME.zip"
+          bash .packager/release.sh -e -l -m .pkgmeta

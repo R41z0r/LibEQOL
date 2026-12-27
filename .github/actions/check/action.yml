@@ -1,0 +1,43 @@
+name: Check LibEQOL
+description: Validate sources, library revisions and the actual distribution ZIP
+inputs:
+  base:
+    description: Base commit for pushes and pull requests
+    default: ''
+  tag:
+    description: Exact tag for release checks
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install Lua tools
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y lua5.1 liblua5.1-0-dev luarocks
+        sudo luarocks --lua-version=5.1 install luacheck 1.2.0-1
+    - name: Check revisions, Lua, XML and behavior
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        TAG: ${{ inputs.tag }}
+        LUA: lua5.1
+        LUAC: luac5.1
+      run: |
+        if [[ -n "$TAG" ]]; then
+          python3 -B scripts/check.py --release "$TAG"
+        else
+          python3 -B scripts/check.py --base "$BASE"
+        fi
+        python3 -B scripts/test_ci.py
+    - uses: ./.github/actions/packager
+    - name: Build without credentials and verify the archive
+      shell: bash
+      env:
+        TAG: ${{ inputs.tag }}
+      run: |
+        env -u GITHUB_ACTIONS bash .packager/release.sh -d -e -l -m .pkgmeta
+        files=(.release/*.zip)
+        [[ ${#files[@]} == 1 && -s "${files[0]}" ]]
+        python3 -B scripts/package.py "${files[0]}" ${TAG:+"$TAG"}
+        git diff --exit-code

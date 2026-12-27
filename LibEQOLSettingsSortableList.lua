@@ -1,4 +1,4 @@
-local MODULE_MAJOR, EXPECTED_MINOR = "LibEQOLSettingsMode-1.0", 25001000
+local MODULE_MAJOR, EXPECTED_MINOR = "LibEQOLSettingsMode-1.0", 25001001
 local loaded, lib = pcall(LibStub, MODULE_MAJOR)
 if not loaded or not lib then
 	return

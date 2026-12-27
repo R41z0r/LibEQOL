@@ -6,6 +6,9 @@ enable-toc-creation: yes
 ignore:
   - .git
   - .github
+  - .githooks
+  - .packager
+  - local
   - docs
   - .gitmodules
   - .vscode
@@ -13,6 +16,7 @@ ignore:
   - scripts/*
   - CHANGELOG.md
   - README.md
+  - CONTRIBUTING.md
   - examples/*
   - action.yml
 

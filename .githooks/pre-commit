@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+# Read the checker itself from the index, including during partial commits.
+checker=$(git show --no-textconv :scripts/check.py) || {
+    echo 'Include scripts/check.py with the LibEQOL hook in the index.' >&2
+    exit 1
+}
+test -n "$checker"
+exec python3 -IB -c "$checker" --staged

@@ -1,0 +1,56 @@
+name: Validate
+on:
+  push:
+    branches: ['**']
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+concurrency:
+  group: validate-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+jobs:
+  checks:
+    name: ${{ github.event_name == 'pull_request' && 'validate' || 'Branch checks' }}
+    if: github.event.deleted != true
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Defer a branch push to its matching open PR
+        if: github.event_name == 'push' && github.ref_name != github.event.repository.default_branch
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A conflicting PR may have no merge run. On uncertainty, check the push.
+          if pulls=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+              -f head="$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME") &&
+              jq -e 'length > 0' <<<"$pulls" >/dev/null &&
+              gh api -X GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+                -f event=pull_request -f head_sha="$GITHUB_SHA" |
+              jq -e --argjson prs "$pulls" --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+                any(.workflow_runs[];
+                  .head_sha == $sha and .head_repository.full_name == $repo and
+                  (.status == "in_progress" or .conclusion == "success") and
+                  any(.pull_requests[]; . as $run |
+                    any($prs[]; .number == $run.number and .head.sha == $sha and
+                      .base.sha == $run.base.sha)))' >/dev/null; then
+            echo "covered=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: steps.pr.outputs.covered != 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check whitespace and select tests
+        id: scope
+        if: steps.pr.outputs.covered != 'true'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: python3 -B scripts/check.py --scope "$BASE" >> "$GITHUB_OUTPUT"
+      - uses: ./.github/actions/check
+        if: steps.pr.outputs.covered != 'true' && steps.scope.outputs.full != 'false'
+        with:
+          base: ${{ steps.scope.outputs.base }}
