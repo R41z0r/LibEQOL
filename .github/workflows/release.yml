@@ -46,7 +46,7 @@ jobs:
       - name: Validate artifact and prepare upload
         run: |
           python3 -B scripts/package.py "$RUNNER_TEMP/verified/LibEQOL-$GITHUB_REF_NAME.zip" "$GITHUB_REF_NAME"
-          python3 -B scripts/prepare_upload.py .packager/release.sh
+          python3 -B scripts/prepare_upload.py .packager/release.sh "$GITHUB_REF_NAME"
       - name: Publish the verified archive
         env:
           CF_API_TOKEN: ${{ secrets.CURSE_API_TOKEN }}
@@ -56,4 +56,4 @@ jobs:
         run: |
           : "${CF_API_TOKEN:?Missing CURSE_API_TOKEN}"
           export VERIFIED_ZIP="$RUNNER_TEMP/verified/LibEQOL-$GITHUB_REF_NAME.zip"
-          bash .packager/release.sh -e -l -m .pkgmeta
+          bash .packager/release.sh -e -l -m .packager/release.pkgmeta
