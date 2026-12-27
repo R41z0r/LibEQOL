@@ -45,10 +45,12 @@ available. Resolve conflicting revisions after rebasing on main.
 
 ## Validation and release
 
-GitHub checks the proposed merge as `validate`. Branch pushes use a separate
-check and defer only when a matching PR run is already in progress or successful. README files, this
-guide and the docs submodule alone need only whitespace checks. Changelog,
-package metadata and workflow changes trigger full checks.
+GitHub checks the proposed merge as `validate`. Branch pushes check
+whitespace first. If a PR is open, they wait up to 40 seconds for full validation
+of the same commit and base revision to start or pass. Otherwise the branch
+runs its own checks. README files, this guide and the docs submodule alone
+need only whitespace checks. Changes to the changelog, package metadata or
+workflows trigger full checks.
 
 When pushing a branch and release tag together, the branch verifies whitespace
 and revision changes against the previous push. It reuses the release tests and
