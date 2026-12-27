@@ -14,6 +14,10 @@ mkdir -p "$TARGET_DIR"
 # Copy addon content
 rsync -a --delete \
   --exclude ".git" \
+  --exclude ".githooks" \
+  --exclude ".packager" \
+  --exclude ".release" \
+  --exclude "local" \
   --exclude ".github" \
   --exclude ".vscode" \
   --exclude "docs" \

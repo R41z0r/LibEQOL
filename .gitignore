@@ -1,2 +1,6 @@
 local/*
 .DS_Store
+
+/.release/
+/.packager/
+__pycache__/
