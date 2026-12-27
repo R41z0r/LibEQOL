@@ -2,6 +2,13 @@
 local moduleName, alias = "LibEQOLEditMode-1.0", "LibEQOL-1.0"
 local overlapFrames = 0
 
+local listeners = {}
+local function register(_, event, handler, owner)
+	assert(not listeners[event], "Duplicate listener for " .. event)
+	listeners[event] = { handler = handler, owner = owner }
+end
+_G.EventRegistry = { RegisterFrameEventAndCallback = register, RegisterCallback = register }
+_G.securecallfunction = function(fn, ...) return fn(...) end
 _G.strmatch = string.match
 _G.Enum = {
 	EditModeLayoutType = { Preset = 0, Account = 1, Character = 2 },
@@ -52,6 +59,90 @@ dofile("libs/LibStub/LibStub.lua")
 local public, publicMinor = loadPublic()
 assert(type(public.AddFrameSettings) == "function")
 assert(public ~= first and loadPublic() == public)
+
+-- A fresh load must work for consumers of old embeds too. An in-place
+-- upgrade alone could hide a deleted method by inheriting the old function.
+local function checkMethods(object, names)
+	for method in names:gmatch("%S+") do
+		assert(type(object[method]) == "function", "Missing Edit Mode method: " .. method)
+	end
+end
+local publicMethods = [[
+	AddFrame AddFrameSettings AddFrameSettingsButton AddManagerCategory AddManagerCheckbox AddManagerToggle
+	ConfigureAnchorMode ConfigureManagerTogglePanel GetActiveLayoutIndex GetActiveLayoutName GetContextGeneration
+	GetFrameDefaultPosition GetLayouts HideSettingsDialog HideStandaloneSettingsDialog InvalidateContext
+	IsInEditMode IsStandaloneSettingsDialogShown OpenFrameSettings RefreshAnchorModeButton RefreshManagerToggles
+	RegisterCallback RemoveManagerToggle SetFrameCollapseExclusive SetFrameDragEnabled
+	SetFrameOverlayToggleEnabled SetFrameResetVisible SetFrameSettingsLoader SetFrameSettingsMaxHeight
+	SetFrameSettingsNavigation SetFrameSettingsResetVisible SetManagerTogglePanelMaxHeight
+	SetSettingsNavigationFactory ShowStandaloneSettingsDialog
+]]
+-- Includes functions assigned by reference and the v26 preview helper.
+local internalMethods = [[
+	AppendManagerCategories ApplyAllManagerToggles ApplySharedSnap AttachSoundDropdownPreview BindExternalDialog
+	BindOverlapChooser CanCommitSettingsInput CanCommitSettingsMouse CanUseDropdownPicker CancelSelectionDrag
+	CaptureSettingsRow ClearSelectionSnapPreview CloseSettingsInteractions CloseSettingsInteractionsForRows
+	CollectMagneticTargets CollectOverlappingSelections CreateDialog CreatePool CreateSettingsView
+	DebugTraceDialogChildren EnableSharedSnapping EnsureAnchorModeButton EnsureDialog EnsureFrameSettings
+	EnsureManagerMenuButton FilterManagerCategories FindSettingsRow FinishCanceledSelectionDrag FocusSettingGroup
+	GetCollapseState GetDropdownOptions GetFrameButtons GetFrameSettings GetOwnedSettingsMenu GetPool
+	GetSettingsReadCache GuardSettingsMenu HasManagerToggles HideDropdownPicker HookSettingsInputs
+	InitializeSettingsRow InvalidateSettingsReadCache IsAnchorModeActive IsManagerToggleEnabled
+	IsOwnedSettingsColorPicker IsSettingShown IsSettingsInteractionActive IsSettingsRowCurrent JoinManagerMenu
+	LayoutSettingsRow ManagerCategories MarkOpenFrameSettingsDirty RefreshManagerTogglePanel RefreshSettingValues
+	RefreshSettings ReleaseAllPools RequestDialogSettingsUpdate RequestManagerToggleRefresh
+	RequestRefreshSettingValues RequestRefreshSettings RetireSettingsRow ScheduleSettingsMouseCleanup
+	SetCollapseState SetDropdownPickerOwner ShouldUseDropdownPicker ShowSettingsColorPicker StartSharedPreview
+	StopSharedPreview TriggerCallback UpdateAnchorModeButton UpdateManagerMenuButton UpdateManagerToggleLayout
+	WithSettingsReadScope _runDeferredSettingsRefresh _scheduleSettingsRefresh applyToggle getToggle
+	resolveToggleFrames
+]]
+for _, instance in ipairs({ public, first }) do
+	checkMethods(instance, publicMethods)
+	checkMethods(instance.internal, internalMethods)
+end
+
+-- Simulate an initialized older embed with anonymous handlers and a cached public reference.
+local oldCalls, newCalls = 0, 0
+local legacy = {
+	internal = { _dialogInfrastructureReady = true },
+	eventHandlersLayout = { function() oldCalls = oldCalls + 1 end },
+}
+local function publish(lib, minor)
+	for _, name in ipairs({ moduleName, alias }) do
+		LibStub.libs[name] = lib
+		LibStub.minors[name] = minor
+	end
+end
+publish(legacy, publicMinor - 1)
+_G.LibEQOL = { EditMode = legacy }
+local upgraded = loadPublic()
+assert(upgraded == legacy and LibEQOL.EditMode == upgraded)
+assert(upgraded.internal._dialogInfrastructureReady and #upgraded.internal.Layout.changed == 1)
+assert(listeners.EDIT_MODE_LAYOUTS_UPDATED.owner == upgraded.internal.Layout)
+assert(listeners["EditMode.SavedLayouts"].owner == upgraded.internal.Layout)
+
+-- A compatible upgrade must reuse the registered owner and replace its methods.
+local owner = upgraded.internal.Layout
+local previous = owner.HandleLayoutsChanged
+upgraded:RegisterCallback("layout", function() newCalls = newCalls + 1 end)
+publish(upgraded, publicMinor - 1)
+assert(loadPublic() == upgraded and upgraded.internal.Layout == owner)
+assert(owner.HandleLayoutsChanged ~= previous and #owner.changed == 2)
+local listener = listeners.EDIT_MODE_LAYOUTS_UPDATED
+listener.handler(listener.owner, { activeLayout = 4, layouts = { { layoutName = "A" } } })
+local snapshotA = legacy.internal.layoutNameSnapshot
+assert(snapshotA and snapshotA[1] == "A")
+legacy:RegisterCallback("layoutrenamed", function(_, name)
+	-- Existing addons read the list through their cached LibStub reference.
+	assert(legacy.internal.layoutNameSnapshot[1] == name)
+end)
+listener.handler(listener.owner, { activeLayout = 4, layouts = { { layoutName = "B" } } })
+-- An older listener may publish its own copy after the current handler.
+legacy.internal.layoutNameSnapshot = snapshotA
+assert(LibStub(alias).internal.layoutNameSnapshot[1] == "B")
+assert(oldCalls == 2 and newCalls == 2 and legacy:GetActiveLayoutName() == "B")
+_G.LibEQOL = nil
 
 -- A newer copy shipped by another addon wins only the public lookup.
 local replacement = {}

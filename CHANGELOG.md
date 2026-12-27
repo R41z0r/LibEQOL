@@ -1,5 +1,11 @@
 # Changelog
 
+## [30-beta1] - 2026-12-27
+
+- Fixed an Edit Mode issue where renaming the active layout or deleting a layout above it could leave addons using the previous layout name.
+- Keep registered frames, settings and callbacks working when another addon loads a newer copy of LibEQOL. Both existing LibStub names still work.
+- To test, save a custom bar width, rename the active layout, then switch layouts and back. Check that the bar keeps its width, including with another addon that bundles LibEQOL 29.
+
 ## [29] - 2026-12-13
 
 Changed:

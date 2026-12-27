@@ -104,6 +104,12 @@ read_globals = {
 }
 
 files = {
+	["scripts/test_editmode_upgrade.lua"] = {
+		globals = { "UpgradeRecords", "UpgradeData" },
+		read_globals = { "LibEQOL", "UpgradeDelay", "UpgradeCount" },
+	},
+	["scripts/test_editmode_embed.lua"] = { read_globals = { "LibEQOL" } },
+	["scripts/test_editmode_layouts.lua"] = { globals = { "LibLayoutFixture" } },
 	["libs/LibStub/LibStub.lua"] = {
 		max_line_length = false,
 		globals = {

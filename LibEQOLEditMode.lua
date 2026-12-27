@@ -1,4 +1,4 @@
-local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26002001
+local MODULE_MAJOR, BASE_MAJOR, MINOR = "LibEQOLEditMode-1.0", "LibEQOL-1.0", 26002002
 local _, addon = ...
 local private = type(addon) == "table" and addon._loadPrivateLibEQOLEditMode
 local C_Timer = _G.C_Timer
@@ -24,22 +24,16 @@ else
 		lib, oldMinor = baseLib, baseMinor
 	end
 
-	if oldMinor and oldMinor >= MINOR then
-		LibStub.libs[MODULE_MAJOR] = lib
-		LibStub.minors[MODULE_MAJOR] = oldMinor
-		LibStub.libs[BASE_MAJOR] = lib
-		LibStub.minors[BASE_MAJOR] = oldMinor
-		return
-	end
-
-	if not lib then
-		lib = LibStub:NewLibrary(MODULE_MAJOR, MINOR)
-	else
-		LibStub.libs[MODULE_MAJOR] = lib
-		LibStub.minors[MODULE_MAJOR] = MINOR
-	end
+	-- LibStub callers may look up the library again between AddFrame and AddFrameSettings.
+	-- Upgrade the existing table in place, including the legacy alias.
+	local current = oldMinor and oldMinor >= MINOR
+	if not lib then lib = LibStub:NewLibrary(MODULE_MAJOR, MINOR) end
+	local version = current and oldMinor or MINOR
+	LibStub.libs[MODULE_MAJOR] = lib
+	LibStub.minors[MODULE_MAJOR] = version
 	LibStub.libs[BASE_MAJOR] = lib
-	LibStub.minors[BASE_MAJOR] = MINOR
+	LibStub.minors[BASE_MAJOR] = version
+	if current then return end
 end
 
 -- Namespaces/state ----------------------------------------------------------------
@@ -47,6 +41,26 @@ lib.internal = lib.internal or {}
 local Internal = lib.internal
 
 Internal.managerAddonName = ...
+
+-- Keep one dispatch target for permanent hooks across compatible upgrades.
+local Layout = Internal.Layout
+if not Layout then
+	Layout = { revision = 0, index = lib.activeLayoutIndex, name = lib.activeLayoutName }
+	Internal.Layout = Layout
+	if Internal.dialog or Internal._dialogInfrastructureReady then
+		-- Anonymous listeners and secure hooks from earlier builds are permanent.
+		Layout.legacy = true
+		-- An upgrade between an API change and its event must not consume the diff.
+		Layout.snapshot = Internal.layoutNameSnapshot
+		-- An old delete hook may still clear its captured pending entry.
+		lib.pendingDeletedLayouts = CopyTable(lib.pendingDeletedLayouts or {})
+		Internal._dialogInfrastructureReady = true
+	else
+		-- Before AddFrame, an earlier GetLayouts closure has no listener of
+		-- its own to keep its captured array current.
+		Layout.earlySnapshot = Internal.layoutNameSnapshot
+	end
+end
 
 local State = {
 	selectionRegistry = lib.selectionRegistry or {},
@@ -70,7 +84,6 @@ local State = {
 	managerToggleOrder = lib.managerToggleOrder or {},
 	managerCategorySpecs = lib.managerCategorySpecs or {},
 	managerCategoryOrder = lib.managerCategoryOrder or {},
-	layoutSnapshot = Internal.layoutNameSnapshot,
 	pendingDeletedLayouts = lib.pendingDeletedLayouts or {},
 }
 
@@ -462,18 +475,14 @@ local GetSpecialization = C_SpecializationInfo and C_SpecializationInfo.GetSpeci
 local hasGamepadPreset = Enum.EditModePresetLayouts and Enum.EditModePresetLayouts.Gamepad ~= nil
 local presetLayoutCount = hasGamepadPreset and 3 or 2
 
--- Rebuild the cache so an older embedded copy cannot retain the previous index mapping.
-local layoutNames = setmetatable({
-	_G.LAYOUT_STYLE_MODERN or "Modern",
-	_G.LAYOUT_STYLE_CLASSIC or "Classic",
-	hasGamepadPreset and (_G.LAYOUT_STYLE_GAMEPAD or "Gamepad") or nil,
-}, {
+-- Only an existing listener needs a separate cache for its old index mapping.
+local layoutNames = setmetatable(not Layout.legacy and lib.layoutNames or {}, {
 	__index = function(t, key)
 		if type(key) ~= "number" or key <= presetLayoutCount then
 			return rawget(t, key)
 		end
 		local idx = key - presetLayoutCount
-		local snapshot = State.layoutSnapshot or Internal.layoutNameSnapshot
+		local snapshot = Layout.snapshot
 		local cached = snapshot and snapshot[idx]
 		if cached and cached ~= "" then
 			rawset(t, key, cached)
@@ -488,10 +497,19 @@ local layoutNames = setmetatable({
 		return name
 	end,
 })
+layoutNames[1] = _G.LAYOUT_STYLE_MODERN or "Modern"
+layoutNames[2] = _G.LAYOUT_STYLE_CLASSIC or "Classic"
+layoutNames[3] = hasGamepadPreset and (_G.LAYOUT_STYLE_GAMEPAD or "Gamepad") or nil
 lib.layoutNames = layoutNames
 
 local function syncLayoutNameCache(snapshot)
 	snapshot = snapshot or {}
+	-- SenseiClassResourceBar reads this list inside its rename callback.
+	if not Layout.legacy then Internal.layoutNameSnapshot = snapshot end
+	local early = Layout.earlySnapshot
+	if early then
+		for i = 1, math.max(#early, #snapshot) do early[i] = snapshot[i] end
+	end
 	for key in pairs(layoutNames) do
 		if type(key) == "number" and key > presetLayoutCount then
 			local idx = key - presetLayoutCount
@@ -1031,10 +1049,13 @@ do
 			self.snapLines:ReleaseAll()
 		end
 	end
+
+	-- Keep the v26 entry point. Its own implementation still handles frames
+	-- registered before the upgrade that use Blizzard's native preview.
+	Internal.ClearSelectionSnapPreview = Internal.ClearSelectionSnapPreview or Internal.StopSharedPreview
 end
 
 -- Layout helpers ------------------------------------------------------------------
-local Layout = {}
 local LFG_EYE_TEXTURE = [[Interface\LFGFrame\LFG-Eye]]
 local LFG_EYE_FRAME_OPEN = 0
 local LFG_EYE_FRAME_CLOSED = 4
@@ -2420,9 +2441,9 @@ local function recordDeletedLayouts(oldSnapshot, newSnapshot)
 		return
 	end
 	local uiIndex = deletedIndex + presetLayoutCount
-	if not State.pendingDeletedLayouts[uiIndex] then
-		State.pendingDeletedLayouts[uiIndex] = deletedName
-	end
+	-- A refresh can shrink the list without a matching delete hook. Never let
+	-- that stale name mask a later deletion at the same UI index.
+	State.pendingDeletedLayouts[uiIndex] = deletedName
 end
 
 -- Prefer cached names so we can resolve deleted layouts before reloading from the API.
@@ -2435,7 +2456,7 @@ local function getCachedLayoutName(layoutIndex)
 		if pending and pending[layoutIndex] then
 			return pending[layoutIndex]
 		end
-		local snapshot = State.layoutSnapshot or Internal.layoutNameSnapshot
+		local snapshot = Layout.snapshot
 		local cached = snapshot and snapshot[layoutIndex - presetLayoutCount]
 		if cached then
 			return cached
@@ -2444,33 +2465,52 @@ local function getCachedLayoutName(layoutIndex)
 	return layoutNames[layoutIndex]
 end
 
-local function updateActiveLayoutFromAPI()
-	if not C_EditMode or not C_EditMode.GetLayouts then
-		return
-	end
-	local layouts = C_EditMode.GetLayouts()
-	if layouts and layouts.activeLayout then
-		lib.activeLayoutIndex = layouts.activeLayout
-		lib.activeLayoutName = layoutNames[layouts.activeLayout]
-	end
-	State.layoutSnapshot = snapshotLayoutNames(layouts)
-	Internal.layoutNameSnapshot = State.layoutSnapshot
-	syncLayoutNameCache(State.layoutSnapshot)
+function Layout:SyncLayouts(layoutInfo)
+	self.snapshot = snapshotLayoutNames(layoutInfo)
+	syncLayoutNameCache(self.snapshot)
+
+	local index = layoutInfo.activeLayout
+	local name = index and layoutNames[index]
+	if not name then return false end
+	local changed = index ~= self.index or name ~= self.name
+	if changed then self.revision = self.revision + 1 end
+	self.index, self.name = index, name
+	lib.activeLayoutIndex = index
+	lib.activeLayoutName = name
+	return changed
 end
 
-updateActiveLayoutFromAPI()
-
-function Layout:HandleLayoutsChanged(_, layoutInfo)
-	-- if not lib.isEditing then return end
-	local layoutIndex = layoutInfo and layoutInfo.activeLayout
-	if not layoutIndex then
-		updateActiveLayoutFromAPI()
+local function updateActiveLayoutFromAPI()
+	local layouts = C_EditMode_GetLayouts and C_EditMode_GetLayouts()
+	if layouts and layouts.layouts then
+		Layout:SyncLayouts(layouts)
+	elseif not Layout.snapshot then
+		Layout.snapshot = {}
+		syncLayoutNameCache(Layout.snapshot)
 	end
-	layoutIndex = layoutIndex or lib.activeLayoutIndex
-	local layoutName = layoutIndex and layoutNames[layoutIndex] or layoutNames[lib.activeLayoutIndex]
+end
 
-	local newSnapshot = snapshotLayoutNames(layoutInfo)
-	local oldSnapshot = State.layoutSnapshot or {}
+if Layout.snapshot and Layout.index then
+	syncLayoutNameCache(Layout.snapshot)
+	-- The old listener may already have published a new snapshot with a stale name.
+	Layout.name = layoutNames[Layout.index] or Layout.name
+	lib.activeLayoutName = Layout.name
+else
+	updateActiveLayoutFromAPI()
+end
+
+function Layout:HandleLayoutsChanged(layoutInfo)
+	if self.legacy then self.legacyPublication = nil end
+	if not (layoutInfo and layoutInfo.activeLayout and layoutInfo.layouts) then
+		layoutInfo = C_EditMode_GetLayouts and C_EditMode_GetLayouts()
+	end
+	if not (layoutInfo and layoutInfo.activeLayout and layoutInfo.layouts) then return end
+
+	-- Publish the new state before callbacks, keeping the previous names for diffs.
+	local oldSnapshot = self.snapshot or {}
+	local changed = self:SyncLayouts(layoutInfo)
+	local revision = self.revision
+	local newSnapshot = self.snapshot
 	local didLayoutCountShrink = #newSnapshot < #oldSnapshot
 	-- Blizzard shifts custom layout indices on delete, which makes unchanged names
 	-- look like rename diffs across the remaining entries.
@@ -2479,37 +2519,27 @@ function Layout:HandleLayoutsChanged(_, layoutInfo)
 			local oldName = oldSnapshot[index]
 			if oldName and newName and oldName ~= newName then
 				local uiIndex = index + presetLayoutCount
-				for _, callback in next, lib.eventHandlersLayoutRenamed do
+				for _, callback in next, self:Subscribers("renamed") do
 					securecallfunction(callback, oldName, newName, uiIndex)
 				end
 			end
 		end
 	end
-	if layoutInfo and layoutInfo.layouts then
-		recordDeletedLayouts(oldSnapshot, newSnapshot)
-	end
-	State.layoutSnapshot = newSnapshot
-	Internal.layoutNameSnapshot = State.layoutSnapshot
-	syncLayoutNameCache(State.layoutSnapshot)
-
-	if layoutName and layoutIndex and (layoutName ~= lib.activeLayoutName or layoutIndex ~= lib.activeLayoutIndex) then
+	recordDeletedLayouts(oldSnapshot, newSnapshot)
+	-- A callback can synchronously switch layouts. Do not replay a superseded change.
+	if changed and revision == self.revision then
 		lib:InvalidateContext("layout")
-		lib.activeLayoutName = layoutName
-		lib.activeLayoutIndex = layoutIndex
-		for _, callback in next, lib.eventHandlersLayout do
-			securecallfunction(callback, layoutName, layoutIndex)
+		for _, callback in next, self:Subscribers("changed") do
+			if revision ~= self.revision then break end
+			securecallfunction(callback, lib.activeLayoutName, lib.activeLayoutIndex)
 		end
 	end
 end
 
 function Layout:HandleSpecChanged()
 	lib:InvalidateContext("spec")
-	-- if not lib.isEditing then return end
-	if C_EditMode and C_EditMode.GetLayouts then
-		local layouts = C_EditMode.GetLayouts()
-		self:HandleLayoutsChanged(nil, layouts)
-	end
-	for _, callback in next, lib.eventHandlersSpec do
+	self:HandleLayoutsChanged()
+	for _, callback in next, self:Subscribers("spec") do
 		local specID = GetSpecialization and GetSpecialization()
 		securecallfunction(callback, specID)
 	end
@@ -2517,7 +2547,7 @@ end
 
 function Layout:HandleLayoutDeleted(deletedLayoutIndex)
 	local deletedName = getCachedLayoutName(deletedLayoutIndex)
-	for _, callback in next, lib.eventHandlersLayoutDeleted do
+	for _, callback in next, self:Subscribers("deleted") do
 		securecallfunction(callback, deletedLayoutIndex, deletedName)
 	end
 	State.pendingDeletedLayouts[deletedLayoutIndex] = nil
@@ -2535,7 +2565,7 @@ function Layout:HandleLayoutAdded(addedLayoutIndex, activateNewLayout, isLayoutI
 		layoutName = entry and entry.layoutName
 	end
 	layoutName = layoutName or layoutNames[addedLayoutIndex]
-	for _, callback in next, lib.eventHandlersLayoutAdded do
+	for _, callback in next, self:Subscribers("added") do
 		securecallfunction(callback, addedLayoutIndex, activateNewLayout, isLayoutImported, layoutType, layoutName)
 	end
 
@@ -2559,7 +2589,7 @@ function Layout:HandleLayoutAdded(addedLayoutIndex, activateNewLayout, isLayoutI
 						end
 					end
 					if #dupes > 0 then
-						for _, callback in next, lib.eventHandlersLayoutDuplicate do
+						for _, callback in next, self:Subscribers("duplicate") do
 							securecallfunction(callback, addedLayoutIndex, dupes, isLayoutImported, layoutType, newName)
 						end
 					end
@@ -2573,6 +2603,17 @@ end
 function lib:GetContextGeneration() return self.contextGeneration or 0 end
 
 function lib:InvalidateContext(reason)
+	if reason == "layout" and Layout.legacyPublication then
+		Layout.legacyPublication = nil
+		local running = EventRegistry.executingEvents
+		if running and (running.EDIT_MODE_LAYOUTS_UPDATED or running["EditMode.SavedLayouts"]) then
+			-- The old listener writes on every refresh, but only sometimes calls
+			-- this method. Other addons can call it in the same dispatch. Check
+			-- the immediate caller, not the current API data (which may lag).
+			local caller = _G.debugstack and _G.debugstack(2, 1, 0)
+			if not caller or (caller:find("LibEQOLEditMode.lua", 1, true) and caller:find("HandleLayoutsChanged", 1, true)) then return end
+		end
+	end
 	self.contextGeneration = self:GetContextGeneration() + 1
 	Internal._refreshQueued = nil
 	Internal._refreshValuesQueued = nil
@@ -6274,6 +6315,9 @@ function Internal.CreateDialog()
 		end
 	end)
 
+	-- A cached EnsureDialog from an older embed still calls this factory.
+	-- Bind the current handlers before that function can install the old ones.
+	if Layout.earlySnapshot then Internal:EnsureDialogInfrastructure() end
 	return dialog
 end
 
@@ -6830,11 +6874,11 @@ local overlapGlobalFrame = CreateFrame("Frame")
 overlapGlobalFrame:RegisterEvent("GLOBAL_MOUSE_DOWN")
 overlapGlobalFrame:SetScript("OnEvent", overlapGlobalMouseDown)
 
-local function onEditModeEnter()
+function Layout:OnEditModeEnter()
 	Internal:EnsureAnchorModeButton()
 	lib:InvalidateContext("enter")
 	-- GetLayouts is allocation-heavy; only refresh when cache is missing.
-	if not lib.activeLayoutIndex or not State.layoutSnapshot then
+	if not lib.activeLayoutIndex or not Layout.snapshot then
 		updateActiveLayoutFromAPI()
 	end
 	restoreManagerExtraFrames(true)
@@ -6847,7 +6891,7 @@ local function onEditModeEnter()
 	end
 end
 
-local function onEditModeExit()
+function Layout:OnEditModeExit()
 	lib:InvalidateContext("exit")
 	lib.isEditing = false
 	Internal:UpdateAnchorModeButton()
@@ -6870,6 +6914,112 @@ lib.eventHandlersSpec = lib.eventHandlersSpec or {}
 lib.eventHandlersContext = lib.eventHandlersContext or {}
 lib.eventHandlersLayoutDuplicate = lib.eventHandlersLayoutDuplicate or {}
 
+function Internal.OnCombatEvent(_, event)
+	if event == "PLAYER_REGEN_DISABLED" then
+		Internal:CancelSelectionDrag()
+		hideOverlapMenu()
+		resetSelectionIndicators()
+	elseif event == "PLAYER_REGEN_ENABLED" then
+		Internal:FinishCanceledSelectionDrag()
+		if lib.isEditing then
+			resetSelectionIndicators()
+		end
+	elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
+		Layout:HandleSpecChanged()
+	end
+	Internal:UpdateAnchorModeButton()
+	if lib.isEditing then
+		Internal:RefreshManagerTogglePanel()
+	end
+end
+
+function Layout:BindEvents()
+	if self.bound then return end
+	EventRegistry:RegisterFrameEventAndCallback("EDIT_MODE_LAYOUTS_UPDATED", function(owner, layoutInfo)
+		owner:HandleLayoutsChanged(layoutInfo)
+	end, self)
+	EventRegistry:RegisterCallback("EditMode.SavedLayouts", function(owner)
+		owner:HandleLayoutsChanged()
+	end, self)
+	if C_EditMode and C_EditMode.OnLayoutDeleted then
+		hooksecurefunc(C_EditMode, "OnLayoutDeleted", function(index)
+			self:HandleLayoutDeleted(index)
+		end)
+	end
+	if C_EditMode and C_EditMode.OnLayoutAdded then
+		hooksecurefunc(C_EditMode, "OnLayoutAdded", function(...)
+			self:HandleLayoutAdded(...)
+		end)
+	end
+	self.bound = true
+end
+
+-- A cached pre-upgrade RegisterCallback also appends to the old fields. Move
+-- any such additions before either listener runs, regardless of dispatch order.
+function Layout:Subscribers(key)
+	local callbacks = self[key]
+	local legacy = self.bridges and self.bridges[key]
+	if legacy then
+		for i = 2, #legacy do
+			table.insert(callbacks, legacy[i])
+			legacy[i] = nil
+		end
+	end
+	return callbacks
+end
+
+function Layout:BindSubscribers(key, field, onLegacy)
+	if self[key] then return end
+	self[key] = lib[field]
+	if not self.legacy then return end
+	self.bridges = self.bridges or {}
+	local bridge = { function()
+		self:Subscribers(key)
+		if onLegacy then onLegacy() end
+	end }
+	self.bridges[key] = bridge
+	lib[field] = bridge
+end
+
+function Layout:RestoreActiveLayout()
+	lib.activeLayoutIndex, lib.activeLayoutName = self.index, self.name
+end
+
+Layout:BindSubscribers("changed", "eventHandlersLayout", function() Layout:RestoreActiveLayout() end)
+Layout:BindSubscribers("renamed", "eventHandlersLayoutRenamed")
+Layout:BindSubscribers("added", "eventHandlersLayoutAdded")
+Layout:BindSubscribers("deleted", "eventHandlersLayoutDeleted")
+Layout:BindSubscribers("duplicate", "eventHandlersLayoutDuplicate")
+Layout:BindSubscribers("spec", "eventHandlersSpec", function()
+	-- Early embeds kept the watcher local.
+	if not Internal.combatWatcher then Layout:HandleSpecChanged() end
+end)
+if Layout.legacy and not Layout.bound then
+	if Internal.combatWatcher then
+		Internal.combatWatcher:SetScript("OnEvent", Internal.OnCombatEvent)
+	end
+
+	-- Legacy refreshes without an event payload write both active fields and
+	-- publish layoutNameSnapshot even when no callback follows. The current
+	-- owner stores its snapshot separately. Keep the key virtual so reads see
+	-- the current list and every write from the old listeners is intercepted.
+	Internal.layoutNameSnapshot = nil
+	setmetatable(Internal, {
+		__index = function(_, key)
+			if key == "layoutNameSnapshot" then return Layout.snapshot end
+		end,
+		__newindex = function(t, key, value)
+			if key == "layoutNameSnapshot" then
+				Layout:RestoreActiveLayout()
+				Layout.legacyPublication = true
+			else
+				rawset(t, key, value)
+			end
+		end,
+	})
+	Layout:BindEvents()
+end
+
 function Internal.BindExternalDialog(dialog)
 	if dialog.externalDialogBound then return end
 	dialog.externalDialogBound = true
@@ -6891,70 +7041,31 @@ function Internal:EnsureDialog()
 		applyDialogPosition(self.dialog)
 	end
 
-	if not self._dialogInfrastructureReady then
-		self._dialogInfrastructureReady = true
-
-		local combatWatcher = CreateFrame("Frame")
-		combatWatcher:RegisterEvent("PLAYER_REGEN_DISABLED")
-		combatWatcher:RegisterEvent("PLAYER_REGEN_ENABLED")
-		combatWatcher:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
-		combatWatcher:SetScript("OnEvent", function(_, event)
-			if event == "PLAYER_REGEN_DISABLED" then
-				Internal:CancelSelectionDrag()
-				hideOverlapMenu()
-				resetSelectionIndicators()
-			elseif event == "PLAYER_REGEN_ENABLED" then
-				Internal:FinishCanceledSelectionDrag()
-				if lib.isEditing then
-					resetSelectionIndicators()
-				end
-			elseif event == "PLAYER_SPECIALIZATION_CHANGED" then
-				Layout:HandleSpecChanged()
-			end
-			Internal:UpdateAnchorModeButton()
-			if lib.isEditing then
-				Internal:RefreshManagerTogglePanel()
-			end
-		end)
-		self.combatWatcher = combatWatcher
-
-		EventRegistry:RegisterFrameEventAndCallback("EDIT_MODE_LAYOUTS_UPDATED", function(_, layoutInfo)
-			Layout:HandleLayoutsChanged(nil, layoutInfo)
-		end)
-		EventRegistry:RegisterCallback("EditMode.SavedLayouts", function()
-			if C_EditMode and C_EditMode.GetLayouts then
-				Layout:HandleLayoutsChanged(nil, C_EditMode.GetLayouts())
-			end
-		end)
-
-		if EditModeManagerFrame then
-			EditModeManagerFrame:HookScript("OnShow", onEditModeEnter)
-			EditModeManagerFrame:HookScript("OnHide", onEditModeExit)
-			ensureManagerEyeButton()
-			hooksecurefunc(EditModeManagerFrame, "SelectSystem", function()
-				resetSelectionIndicators()
-			end)
-		end
-
-		if C_EditMode then
-			if C_EditMode.OnLayoutDeleted then
-				hooksecurefunc(C_EditMode, "OnLayoutDeleted", function(deletedLayoutIndex)
-					Layout:HandleLayoutDeleted(deletedLayoutIndex)
-				end)
-			end
-			if C_EditMode.OnLayoutAdded then
-				hooksecurefunc(
-					C_EditMode,
-					"OnLayoutAdded",
-					function(addedLayoutIndex, activateNewLayout, isLayoutImported)
-						Layout:HandleLayoutAdded(addedLayoutIndex, activateNewLayout, isLayoutImported)
-					end
-				)
-			end
-		end
-	end
-
+	self:EnsureDialogInfrastructure()
 	return self.dialog
+end
+
+function Internal:EnsureDialogInfrastructure()
+	if self._dialogInfrastructureReady then return end
+	self._dialogInfrastructureReady = true
+
+	local combatWatcher = CreateFrame("Frame")
+	combatWatcher:RegisterEvent("PLAYER_REGEN_DISABLED")
+	combatWatcher:RegisterEvent("PLAYER_REGEN_ENABLED")
+	combatWatcher:RegisterUnitEvent("PLAYER_SPECIALIZATION_CHANGED", "player")
+	combatWatcher:SetScript("OnEvent", Internal.OnCombatEvent)
+	self.combatWatcher = combatWatcher
+
+	Layout:BindEvents()
+
+	if EditModeManagerFrame then
+		EditModeManagerFrame:HookScript("OnShow", function() Layout:OnEditModeEnter() end)
+		EditModeManagerFrame:HookScript("OnHide", function() Layout:OnEditModeExit() end)
+		ensureManagerEyeButton()
+		hooksecurefunc(EditModeManagerFrame, "SelectSystem", function()
+			resetSelectionIndicators()
+		end)
+	end
 end
 
 -- API ------------------------------------------------------------------------------
@@ -7308,7 +7419,7 @@ function lib:ConfigureAnchorMode(config)
 	if config and EditModeManagerFrame then
 		Internal:EnsureDialog()
 		if EditModeManagerFrame:IsShown() and not lib.isEditing then
-			onEditModeEnter()
+			Layout:OnEditModeEnter()
 		end
 	end
 	Internal:EnsureAnchorModeButton()
@@ -7429,19 +7540,19 @@ function lib:RegisterCallback(event, callback)
 	elseif event == "exit" then
 		table.insert(lib.eventHandlersExit, callback)
 	elseif event == "layout" then
-		table.insert(lib.eventHandlersLayout, callback)
+		table.insert(Layout:Subscribers("changed"), callback)
 	elseif event == "layoutadded" then
-		table.insert(lib.eventHandlersLayoutAdded, callback)
+		table.insert(Layout:Subscribers("added"), callback)
 	elseif event == "layoutdeleted" then
-		table.insert(lib.eventHandlersLayoutDeleted, callback)
+		table.insert(Layout:Subscribers("deleted"), callback)
 	elseif event == "layoutrenamed" then
-		table.insert(lib.eventHandlersLayoutRenamed, callback)
+		table.insert(Layout:Subscribers("renamed"), callback)
 	elseif event == "context" then
 		table.insert(lib.eventHandlersContext, callback)
 	elseif event == "spec" then
-		table.insert(lib.eventHandlersSpec, callback)
+		table.insert(Layout:Subscribers("spec"), callback)
 	elseif event == "layoutduplicate" then
-		table.insert(lib.eventHandlersLayoutDuplicate, callback)
+		table.insert(Layout:Subscribers("duplicate"), callback)
 	else
 		error('invalid callback event "' .. event .. '"')
 	end
@@ -7463,9 +7574,7 @@ function lib:IsInEditMode()
 end
 
 function lib:GetLayouts()
-	if not State.layoutSnapshot then
-		updateActiveLayoutFromAPI()
-	end
+	-- Read one API result without consuming the snapshot needed by the next event.
 	local layoutInfo = C_EditMode_GetLayouts and C_EditMode_GetLayouts()
 	local customLayouts = layoutInfo and layoutInfo.layouts
 	local modernType = Enum and Enum.EditModeLayoutType and Enum.EditModeLayoutType.Modern
@@ -7478,13 +7587,15 @@ function lib:GetLayouts()
 	if hasGamepadPreset then
 		results[3] = { index = 3, name = layoutNames[3], layoutType = gamepadType, isActive = activeLayout == 3 and 1 or 0 }
 	end
-	for i, name in ipairs(State.layoutSnapshot or {}) do
+	-- A missing API result is different from an explicitly empty layout list.
+	for i, item in ipairs(customLayouts or Layout.snapshot or {}) do
 		local uiIndex = i + presetLayoutCount
-		local entry = customLayouts and customLayouts[i]
+		local name, layoutType = item, nil
+		if customLayouts then name, layoutType = item.layoutName, item.layoutType end
 		results[#results + 1] = {
 			index = uiIndex,
-			name = name or layoutNames[uiIndex],
-			layoutType = entry and entry.layoutType,
+			name = name,
+			layoutType = layoutType,
 			isActive = activeLayout == uiIndex and 1 or 0,
 		}
 	end

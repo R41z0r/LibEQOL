@@ -104,6 +104,8 @@ Use `EditMode.SettingType.SortableList` to let players reorder rows by dragging.
 
 Public LibStub and private embeds of `LibEQOLEditMode` work together in Blizzard Edit Mode. The optional native manager runs separately.
 
+Public upgrades keep the same Edit Mode table. You can register a frame through `LibEQOLEditMode-1.0` and later add settings through `LibEQOL-1.0` or `LibEQOL.EditMode`, even if another addon loads a newer copy in between.
+
 - With Snap enabled, drag a frame to align it with eligible Blizzard or addon frames. Moving the target later leaves your frame in place. Save the position from your `AddFrame` callback as usual.
 - Click overlapping frames to choose which one to edit. The owning addon opens its settings and the previous Edit Mode dialog closes.
 - The manager eye toggles selection overlays across participating addons. The optional eye in a frame's settings controls just that overlay.
