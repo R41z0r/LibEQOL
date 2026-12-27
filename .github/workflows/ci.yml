@@ -50,7 +50,14 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
         run: python3 -B scripts/check.py --scope "$BASE" >> "$GITHUB_OUTPUT"
+      - name: Check for a verified release build of this commit
+        id: release
+        if: github.event_name == 'push' && steps.scope.outputs.full == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ steps.scope.outputs.base }}
+        run: python3 -B scripts/release_coverage.py "$BASE"
       - uses: ./.github/actions/check
-        if: steps.pr.outputs.covered != 'true' && steps.scope.outputs.full != 'false'
+        if: steps.pr.outputs.covered != 'true' && steps.scope.outputs.full != 'false' && steps.release.outputs.covered != 'true'
         with:
           base: ${{ steps.scope.outputs.base }}

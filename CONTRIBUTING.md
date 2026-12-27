@@ -50,6 +50,12 @@ check and defer only when a matching PR run is already in progress or successful
 guide and the docs submodule alone need only whitespace checks. Changelog,
 package metadata and workflow changes trigger full checks.
 
+When pushing a branch and release tag together, the branch verifies whitespace
+and revision changes against the previous push. It reuses the release tests and
+ZIP checks only after the build job succeeds for that tag and exact commit.
+Missing, failed or delayed builds fall back to a full branch check. PRs and
+tag builds always keep their own validation.
+
 Headless Lua covers public and private embeds and sortable lists. Snapping
 and layout events need a WoW simulator with the corresponding Blizzard UI.
 Follow the setup at the top of each simulator script in scripts/. Keep test
@@ -61,6 +67,8 @@ for every release. The read-only build checks against the latest earlier numeric
 runs the pinned packager without uploads and verifies both TOCs and every
 file. Only the publisher receives write access. It rechecks the downloaded
 ZIP against the tagged source and uses that artifact for distribution.
+The publisher generates temporary packager metadata and notes for the leading
+tag section only. The repository keeps the complete changelog.
 Check the platform results before retrying a partially completed release.
 
 The installer action uses Python 3.10+, GitHub CLI, curl and Git on the runner.

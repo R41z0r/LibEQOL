@@ -2,6 +2,8 @@
 from pathlib import Path
 import sys
 
+from check import check_notes
+
 
 def prepare(path):
     source = path.read_text()
@@ -19,5 +21,18 @@ def prepare(path):
     path.write_text(source.replace(anchor, replacement))
 
 
+def prepare_notes(root, tag):
+    # Keep the tracked changelog and local packager defaults untouched.
+    notes = check_notes(tag, (root / 'CHANGELOG.md').read_text())
+    meta = (root / '.pkgmeta').read_text()
+    field = '  filename: CHANGELOG.md'
+    if meta.splitlines().count(field) != 1:
+        raise ValueError('Expected the manual CHANGELOG.md entry in .pkgmeta')
+    output = root / '.packager'
+    (output / 'release-notes.md').write_text(notes)
+    (output / 'release.pkgmeta').write_text(meta.replace(field, '  filename: .packager/release-notes.md'))
+
+
 if __name__ == '__main__':
+    prepare_notes(Path.cwd(), sys.argv[2])
     prepare(Path(sys.argv[1]))

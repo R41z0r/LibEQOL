@@ -11,6 +11,7 @@ import install
 import package
 import versions
 import prepare_upload
+import release_coverage as coverage
 
 
 class Checks(unittest.TestCase):
@@ -49,6 +50,71 @@ class Checks(unittest.TestCase):
                       '## [30]xyz\n- Update', '## [30]\n<!-- - Example -->'):
             with self.subTest(notes=notes), self.assertRaises(ValueError):
                 check.check_notes('30', notes)
+
+    def test_publisher_notes(self):
+        (self.root / '.packager').mkdir()
+        meta = 'manual-changelog:\n  filename: CHANGELOG.md\n'
+        (self.root / '.pkgmeta').write_text(meta)
+        for tag in ('30', '30-beta1', '30-alpha1'):
+            heading = f'## [{tag}] - 2026-12-27\n'
+            section = heading + '\n### Fixed\n\n- Current change\n'
+            history = '# Changelog\n\n' + section + '<!-- private -->\n\n## [29]\n- Old change\n'
+            (self.root / 'CHANGELOG.md').write_text(history)
+            prepare_upload.prepare_notes(self.root, tag)
+            self.assertEqual((self.root / '.packager/release-notes.md').read_text(), section)
+            self.assertIn('filename: .packager/release-notes.md',
+                          (self.root / '.packager/release.pkgmeta').read_text())
+            self.assertEqual((self.root / 'CHANGELOG.md').read_text(), history)
+            self.assertEqual((self.root / '.pkgmeta').read_text(), meta)
+        with self.assertRaises(ValueError):
+            prepare_upload.prepare_notes(self.root, '30')
+        (self.root / '.pkgmeta').write_text('manual-changelog: other.md')
+        with self.assertRaises(ValueError):
+            prepare_upload.prepare_notes(self.root, tag)
+
+    def test_release_coverage(self):
+        run = dict(event='push', head_sha='abc', head_branch='30-beta1', id=12,
+                   run_attempt=2, status='in_progress')
+        built = dict(name='build', head_sha='abc', status='completed', conclusion='success')
+        with patch.object(coverage, 'fetch') as fetch, patch.object(coverage.time, 'sleep'):
+            self.assertFalse(coverage.covered('abc', set()))
+            fetch.assert_not_called()
+            for different in (dict(head_sha='other'), dict(event='pull_request'), dict(head_branch='30')):
+                fetch.return_value = {'workflow_runs': [{**run, **different}]}
+                self.assertFalse(coverage.covered('abc', {'30-beta1'}))
+            fetch.side_effect = [{'workflow_runs': []}, {'workflow_runs': [run]},
+                                 {'jobs': []}, {'jobs': [dict(built, status='in_progress')]},
+                                 {'jobs': [built]}]
+            self.assertTrue(coverage.covered('abc', {'30-beta1'}))
+            fetch.assert_called_with('runs/12/attempts/2/jobs')
+
+    def test_incomplete_release_falls_back(self):
+        run = dict(event='push', head_sha='abc', head_branch='30', id=11, run_attempt=1, status='completed')
+        built = dict(name='build', head_sha='abc', status='completed', conclusion='success')
+        with patch.object(coverage, 'fetch') as fetch, patch.object(coverage.time, 'sleep'):
+            for change in (dict(conclusion='cancelled'), dict(conclusion='failure'),
+                           dict(conclusion='skipped'), dict(name='publish'), dict(head_sha='other')):
+                fetch.side_effect = [{'workflow_runs': [run]}, {'jobs': [{**built, **change}]}]
+                self.assertFalse(coverage.covered('abc', {'30'}))
+            fetch.side_effect = [{'workflow_runs': [dict(run, status='queued')]}] + [{'jobs': []}] * 13
+            self.assertFalse(coverage.covered('abc', {'30'}))
+
+    @patch('release_coverage.print')
+    def test_branch_revision_check_is_required(self, log):
+        output = self.root / 'outputs'
+        with patch.dict('os.environ', GITHUB_OUTPUT=str(output)), \
+                patch.object(coverage, 'git', side_effect=[b'abc', b'30'] * 3), \
+                patch.object(coverage, 'covered', side_effect=[OSError(), True, True]), \
+                patch.object(versions, 'validate', side_effect=[ValueError('stale version'), None]) as validate:
+            coverage.main('base')
+            log.assert_called_once()
+            self.assertFalse(output.exists())
+            with self.assertRaises(ValueError):
+                coverage.main('base')
+            self.assertFalse(output.exists())
+            coverage.main('base')
+            validate.assert_called_with('base')
+            self.assertEqual(output.read_text(), 'covered=true\n')
 
     def test_tag_order(self):
         tags = ['29', '30-alpha1', '30-beta2', '30-beta10', '30', '31']

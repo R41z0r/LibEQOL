@@ -73,14 +73,16 @@ def previous_release(tag):
 
 
 def check_notes(tag, text):
+    text = re.sub(r'<!--.*?-->', '', text, flags=re.S)
     headings = list(re.finditer(r'^##[ \t]+([^\n]*)', text, re.M))
     pattern = re.compile(r'\[' + re.escape(tag) + r'\](?: - \d{4}-\d{2}-\d{2})?\s*')
     matches = [h for h in headings if h[1].startswith('[' + tag + ']')]
     if len(matches) != 1 or matches[0] != headings[0] or not pattern.fullmatch(matches[0][1]):
         raise ValueError('Expected a single leading changelog section for ' + tag)
-    section = text[headings[0].end():headings[1].start() if len(headings) > 1 else None]
-    if not re.search(r'^[-*]\s+\S', re.sub(r'<!--.*?-->', '', section, flags=re.S), re.M):
+    end = headings[1].start() if len(headings) > 1 else len(text)
+    if not re.search(r'^[-*][ \t]+\S', text[headings[0].end():end], re.M):
         raise ValueError('Empty changelog section for ' + tag)
+    return text[headings[0].start():end].rstrip() + '\n'
 
 
 def validate(repo, base, names):
